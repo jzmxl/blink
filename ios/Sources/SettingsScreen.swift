@@ -37,7 +37,7 @@ struct SettingsScreen: View {
                 }.font(.subheadline).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(look.card, in: RoundedRectangle(cornerRadius: 20))
                 Text("Blink \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))").font(.footnote).foregroundStyle(look.soft)
             }.padding(16)
-        }.foregroundStyle(look.text).background(look.bg).defaultScrollAnchor(Trial.value("end") == nil ? .top : .bottom)
+        }.foregroundStyle(look.text).background(look.bg).coveredClock(look.bg).defaultScrollAnchor(Trial.value("end") == nil ? .top : .bottom)
     }
     private func days<R: View>(_ title: String, _ about: String?, _ list: [Day], @ViewBuilder _ row: @escaping (Day) -> R) -> some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -95,7 +95,7 @@ struct FilmsScreen: View {
                     Text("Films stay inside Blink and out of iPhone backups. If you delete Blink, they go too.").font(.footnote).foregroundStyle(look.soft)
                 }
             }.padding(16)
-        }.foregroundStyle(look.text).background(look.bg)
+        }.foregroundStyle(look.text).background(look.bg).coveredClock(look.bg)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.audio]) { r in if case .success(let u) = r { bring(u) } }
         .fullScreenCover(item: $watching) { Watch(film: $0) }
         .sheet(item: $sharing) { f in ShareSheet(url: f.url) }

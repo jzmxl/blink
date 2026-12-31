@@ -30,7 +30,7 @@ struct TearScreen: View {
                     Button("Change clip") { editing = app.day }.buttonStyle(MainButton(quiet: true)).disabled(reel.playing)
                     Button("Tear off") { tear(from: .zero) }.buttonStyle(MainButton()).disabled(app.step(1) == nil || reel.playing)
                 }
-                PlayButton(reel: reel)
+                PlayButton(reel: reel, quiet: true)
             }
         }
         .sheet(item: $editing) { DaySheet(day: $0).environmentObject(app).environment(\.look, look) }

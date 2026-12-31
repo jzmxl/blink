@@ -111,24 +111,22 @@ private enum Eyes {
     nonisolated(unsafe) private static var silences = 0
 
     static func see(_ image: CGImage) async -> Seen {
-        if lock.withLock({ silences >= 3 }) { return (0, 0, false, nil) }
-        return await withCheckedContinuation { c in
-            let once = Once(c)
-            queue.async { if once.answer(look(image)) { lock.withLock { silences = 0 } } }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8) { if once.answer((0, 0, false, nil)) { lock.withLock { silences += 1 }; Trial.note("no answer from Vision") } }
-        }
-    }
-    private final class Once: @unchecked Sendable {
-        private var waiting: CheckedContinuation<Seen, Never>?; private let lock = NSLock()
-        init(_ c: CheckedContinuation<Seen, Never>) { waiting = c }
-        func answer(_ s: Seen) -> Bool { let c = lock.withLock { let c = waiting; waiting = nil; return c }; c?.resume(returning: s); return c != nil }
+        let nothing: Seen = (0, 0, false, nil)
+        if lock.withLock({ silences >= 3 }) { return nothing }
+        // The first look can take a while, as iOS gets its face finder ready.
+        let seen = await within(30, on: queue) { look(image) }
+        lock.withLock { silences = seen == nil ? silences + 1 : 0 }
+        if seen == nil { Trial.note("no answer from Vision") }
+        return seen ?? nothing
     }
 
     private static func look(_ image: CGImage) -> Seen {
         let run = VNImageRequestHandler(cgImage: image), quality = VNDetectFaceCaptureQualityRequest(), looks = VNCalculateImageAestheticsScoresRequest()
         var found: [VNFaceObservation] = [], beauty = 0.0, paperwork = false
-        if (try? run.perform([quality])) != nil { found = quality.results ?? [] }
-        else { let plain = VNDetectFaceRectanglesRequest(); if (try? run.perform([plain])) != nil { found = plain.results ?? [] } }
+        do { try run.perform([quality]); found = quality.results ?? [] } catch {
+            Trial.note("face quality: \(error.localizedDescription)")
+            let plain = VNDetectFaceRectanglesRequest(); do { try run.perform([plain]); found = plain.results ?? [] } catch { Trial.note("faces: \(error.localizedDescription)") }
+        }
         let best = found.map { (box: $0.boundingBox, worth: worth($0.boundingBox, Double($0.faceCaptureQuality ?? 0.5))) }.max { $0.worth < $1.worth }
         if (try? run.perform([looks])) != nil, let r = looks.results?.first { beauty = max(0, min(1, (Double(r.overallScore) + 0.3) / 1.1)); paperwork = r.isUtility }
         return (best?.worth ?? 0, beauty, paperwork, best.map { [Double($0.box.midX), 1 - Double($0.box.midY)] })

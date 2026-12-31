@@ -23,7 +23,7 @@ struct StripScreen: View {
                     DayEditor(day: app.day)
                     HStack(spacing: 10) {
                         Button("Day before") { go(-1) }.buttonStyle(MainButton(quiet: true)).disabled(app.step(-1) == nil)
-                        Button(app.step(1) == nil ? "Keep" : "Keep, next day") { app.change(app.day) { $0.checked = true }; Tap.big(); go(1) }.buttonStyle(MainButton())
+                        Button(app.pick(app.day) == nil ? "Next day" : app.step(1) == nil ? "Keep" : "Keep, next day") { if app.pick(app.day) != nil { app.change(app.day) { $0.checked = true } }; Tap.big(); go(1) }.buttonStyle(MainButton()).disabled(app.pick(app.day) == nil && app.step(1) == nil)
                     }
                 }
             }
@@ -31,7 +31,7 @@ struct StripScreen: View {
     }
     private var note: String {
         let n = app.clips(app.day).count, kept = app.checked
-        return (n == 0 ? "No clips" : count(n, "clip") + " that day") + (kept > 0 ? ", \(kept) of \(app.segments.count) days checked" : "")
+        return (n == 0 || app.pick(app.day) == nil ? "No clip" : count(n, "clip") + " that day") + (kept > 0 ? ", \(kept) of \(app.segments.count) days checked" : "")
     }
     private func go(_ by: Int) { if let d = app.step(by) { app.day = d } }
 }

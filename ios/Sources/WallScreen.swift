@@ -100,8 +100,9 @@ struct YearMenu: View {
 struct PlayButton: View {
     @EnvironmentObject private var app: AppModel
     @ObservedObject var reel: Reel
+    var quiet = false
     var body: some View {
-        Button(reel.playing ? "Stop" : "Play from here") { if reel.playing { reel.stop() } else { app.playFromHere() } }.buttonStyle(MainButton()).disabled(app.segments.isEmpty)
+        Button(reel.playing ? "Stop" : "Play from here") { if reel.playing { reel.stop() } else { app.playFromHere() } }.buttonStyle(MainButton(quiet: quiet)).disabled(app.segments.isEmpty)
     }
 }
 extension AppModel {
@@ -120,7 +121,7 @@ struct Fits<Content: View>: View {
     var body: some View {
         GeometryReader { g in
             Group {
-                if type.isAccessibilitySize || g.size.height < 600 { ScrollView { content.padding(.vertical, 8) }.scrollIndicators(.hidden) }
+                if type.isAccessibilitySize || g.size.height < 600 { ScrollView { content.padding(.vertical, 8) }.scrollIndicators(.hidden).coveredClock(look.bg) }
                 else { content.padding(.top, 4).padding(.bottom, 12) }
             }.padding(.horizontal, 16).frame(width: g.size.width, height: g.size.height)
         }.foregroundStyle(look.text).background(look.bg)

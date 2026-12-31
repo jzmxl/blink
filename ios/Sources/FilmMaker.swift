@@ -53,12 +53,13 @@ final class FilmMaker {
                 }
                 for k in 0..<Self.frames {
                     let at = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(Self.frames))
+                    let seen = await source.frame(k)
                     try await wait(picture, writer)
                     try autoreleasepool {
                         guard let pool = pixels.pixelBufferPool else { throw Trouble.writing(writer.error) }
                         var made: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
                         guard let b = made else { throw Trouble.writing(writer.error) }
-                        var image = lay(source.frame(k), s.pick.focus); if let label { image = label.composited(over: image) }
+                        var image = lay(seen, s.pick.focus); if let label { image = label.composited(over: image) }
                         drawing.render(image, to: b, bounds: CGRect(origin: .zero, size: size), colorSpace: colour)
                         if !pixels.append(b, withPresentationTime: at) { throw Trouble.writing(writer.error) }
                     }
@@ -132,13 +133,13 @@ final class FilmMaker {
 }
 
 /// Where one day's frames and sound come from.
-private protocol Source { func frame(_ k: Int) -> CIImage; func sound() async -> [Float]; func close() }
+private protocol Source { func frame(_ k: Int) async -> CIImage; func sound() async -> [Float]; func close() }
 
 private final class Photo: Source {
     private let picture: CIImage
     init(_ c: CIImage) { picture = c }
     /// A slow zoom, so a photo doesn't sit still among moving clips.
-    func frame(_ k: Int) -> CIImage {
+    func frame(_ k: Int) async -> CIImage {
         let e = picture.extent, z = 1 + 0.06 * CGFloat(k) / CGFloat(FilmMaker.frames), w = e.width / z, h = e.height / z
         return picture.cropped(to: CGRect(x: e.midX - w / 2, y: e.midY - h / 2, width: w, height: h))
     }
@@ -147,66 +148,97 @@ private final class Photo: Source {
 }
 
 private final class Clip: Source {
-    private let film: AVAsset, start: Double, reader: AVAssetReader, output: AVAssetReaderOutput, turn: CGAffineTransform?
-    private var shown: CIImage?, waiting: (at: Double, image: CIImage)?, ended = false
+    private let film: AVAsset, start: Double, queue = DispatchQueue(label: "blink.clip", qos: .userInitiated)
+    private var reader: Frames?, slow: AVAssetImageGenerator?, shown = CIImage.black, waiting: (at: Double, image: CIImage)?
+    /// Set once HDR clips have got stuck on this iPhone, so the rest go straight to the other way.
+    nonisolated(unsafe) private static var hdrSticks = false
 
     init(_ film: AVAsset, _ start: Double) async throws {
-        self.film = film; self.start = start; reader = try AVAssetReader(asset: film)
+        self.film = film; self.start = start
         let tracks = try await film.loadTracks(withMediaType: .video); guard let track = tracks.first else { throw Library.Missing.gone }
-        let pixels: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600), duration: CMTime(seconds: Rules.second + 0.1, preferredTimescale: 600))
-        // This turns the picture the right way up, evens out the frame rate, and brings HDR down to ordinary colour.
-        if let c = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: film), c.renderSize.width > 0 {
-            c.frameDuration = CMTime(value: 1, timescale: CMTimeScale(FilmMaker.frames))
-            c.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2; c.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2; c.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-            let o = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: pixels); o.videoComposition = c; output = o; turn = nil
-        } else {
-            output = AVAssetReaderTrackOutput(track: track, outputSettings: pixels); turn = try await track.load(.preferredTransform)
+        let hdr = ((try? await track.load(.mediaCharacteristics)) ?? []).contains(.containsHDRVideo)
+        if !(hdr && Self.hdrSticks), let r = try? await Frames(film, tracks, start) {
+            if let first = await within(8, on: queue, { r.next() }) { if let first { reader = r; shown = first.image } } else { Trial.note("a clip got stuck, hdr \(hdr)"); if hdr { Self.hdrSticks = true }; r.stop() }
         }
-        output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else { throw Library.Missing.gone }
-        reader.add(output); guard reader.startReading() else { throw reader.error ?? Library.Missing.gone }
-        guard let first = next() else { throw reader.error ?? Library.Missing.gone }
-        shown = first.image
-    }
-    private func next() -> (at: Double, image: CIImage)? {
-        while !ended {
-            guard let b = output.copyNextSampleBuffer() else { ended = true; return nil }
-            guard let p = CMSampleBufferGetImageBuffer(b) else { continue }
-            var i = CIImage(cvPixelBuffer: p)
-            if let turn, turn != .identity { // Core Image counts up from the bottom, video counts down from the top.
-                let flip = CGAffineTransform(scaleX: 1, y: -1); i = i.transformed(by: flip.concatenating(turn).concatenating(flip))
-            }
-            return (CMSampleBufferGetPresentationTimeStamp(b).seconds - start, i)
-        }
-        return nil
+        guard reader == nil else { return }
+        // Slower, but it copes with anything Photos can show: ask for each frame as a picture.
+        let g = AVAssetImageGenerator(asset: film); g.appliesPreferredTrackTransform = true; g.maximumSize = CGSize(width: 2200, height: 2200)
+        g.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 60); g.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
+        guard let first = try? await g.image(at: CMTime(seconds: start, preferredTimescale: 600)).image else { throw Library.Missing.gone }
+        slow = g; shown = CIImage(cgImage: first); Trial.note("reading a clip frame by frame, hdr \(hdr)")
     }
     /// The frame showing at this moment. If the clip runs out, its last frame stays up.
-    func frame(_ k: Int) -> CIImage {
+    func frame(_ k: Int) async -> CIImage {
         let t = (Double(k) + 0.5) / Double(FilmMaker.frames)
-        while true {
-            if waiting == nil { waiting = next() }
+        if let slow {
+            if k > 0, let i = try? await slow.image(at: CMTime(seconds: start + Double(k) / Double(FilmMaker.frames), preferredTimescale: 600)).image { shown = CIImage(cgImage: i) }
+            return shown
+        }
+        while let r = reader {
+            if waiting == nil {
+                guard let got = await within(8, on: queue, { r.next() }) else { r.stop(); reader = nil; break }
+                waiting = got
+            }
             guard let w = waiting, w.at <= t else { break }
             shown = w.image; waiting = nil
         }
-        return shown ?? CIImage.black
+        return shown
     }
-    func close() { if reader.status == .reading { reader.cancelReading() } }
+    func close() { reader?.stop() }
 
     func sound() async -> [Float] {
-        var out = [Float](repeating: 0, count: FilmMaker.rate * 2)
-        guard let tracks = try? await film.loadTracks(withMediaType: .audio), !tracks.isEmpty, let r = try? AVAssetReader(asset: film) else { return out }
-        let o = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: Music.settings)
-        r.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 44_100), duration: CMTime(seconds: Rules.second, preferredTimescale: 44_100))
-        guard r.canAdd(o) else { return out }
-        r.add(o); guard r.startReading() else { return out }
-        while let b = o.copyNextSampleBuffer() {
-            let from = Int(((CMSampleBufferGetPresentationTimeStamp(b).seconds - start) * Double(FilmMaker.rate)).rounded()) * 2
-            for (i, v) in Music.samples(b).enumerated() where from + i >= 0 && from + i < out.count { out[from + i] = v }
+        let quiet = [Float](repeating: 0, count: FilmMaker.rate * 2), film = film, start = start
+        guard let tracks = try? await film.loadTracks(withMediaType: .audio), !tracks.isEmpty else { return quiet }
+        return await within(10, on: DispatchQueue(label: "blink.sound", qos: .userInitiated)) {
+            var out = quiet
+            guard let r = try? AVAssetReader(asset: film) else { return out }
+            let o = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: Music.settings)
+            r.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 44_100), duration: CMTime(seconds: Rules.second, preferredTimescale: 44_100))
+            guard r.canAdd(o) else { return out }
+            r.add(o); guard r.startReading() else { return out }
+            while let b = o.copyNextSampleBuffer() {
+                let from = Int(((CMSampleBufferGetPresentationTimeStamp(b).seconds - start) * Double(FilmMaker.rate)).rounded()) * 2
+                for (i, v) in Music.samples(b).enumerated() where from + i >= 0 && from + i < out.count { out[from + i] = v }
+            }
+            // Soften each join, so there's no click between days.
+            let edge = 700; for i in 0..<edge { let g = Float(i) / Float(edge); for c in 0..<2 { out[i * 2 + c] *= g; out[out.count - 1 - i * 2 - c] *= g } }
+            return out
+        } ?? quiet
+    }
+
+    /// Reads a second of video, one frame after another.
+    private final class Frames: @unchecked Sendable {
+        private let reader: AVAssetReader, output: AVAssetReaderOutput, start: Double
+        private var turn: CGAffineTransform?, ended = false
+        init(_ film: AVAsset, _ tracks: [AVAssetTrack], _ start: Double) async throws {
+            self.start = start; reader = try AVAssetReader(asset: film)
+            let pixels: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600), duration: CMTime(seconds: Rules.second + 0.1, preferredTimescale: 600))
+            // This turns the picture the right way up, evens out the frame rate, and brings HDR down to ordinary colour.
+            if let c = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: film), c.renderSize.width > 0 {
+                c.frameDuration = CMTime(value: 1, timescale: CMTimeScale(FilmMaker.frames))
+                c.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2; c.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2; c.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+                let o = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: pixels); o.videoComposition = c; output = o
+            } else {
+                output = AVAssetReaderTrackOutput(track: tracks[0], outputSettings: pixels); turn = try await tracks[0].load(.preferredTransform)
+            }
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { throw Library.Missing.gone }
+            reader.add(output); guard reader.startReading() else { throw reader.error ?? Library.Missing.gone }
         }
-        // Soften each join, so there's no click between days.
-        let edge = 700; for i in 0..<edge { let g = Float(i) / Float(edge); for c in 0..<2 { out[i * 2 + c] *= g; out[out.count - 1 - i * 2 - c] *= g } }
-        return out
+        func next() -> (at: Double, image: CIImage)? {
+            while !ended {
+                guard let b = output.copyNextSampleBuffer() else { ended = true; return nil }
+                guard let p = CMSampleBufferGetImageBuffer(b) else { continue }
+                var i = CIImage(cvPixelBuffer: p)
+                if let turn, turn != .identity { // Core Image counts up from the bottom, video counts down from the top.
+                    let flip = CGAffineTransform(scaleX: 1, y: -1); i = i.transformed(by: flip.concatenating(turn).concatenating(flip))
+                }
+                return (CMSampleBufferGetPresentationTimeStamp(b).seconds - start, i)
+            }
+            return nil
+        }
+        func stop() { DispatchQueue.global(qos: .utility).async { if self.reader.status == .reading { self.reader.cancelReading() } } }
     }
 }
 

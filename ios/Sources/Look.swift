@@ -27,16 +27,18 @@ extension EnvironmentValues { var look: Look { get { self[LookKey.self] } set { 
 struct MainButton: ButtonStyle {
     var quiet = false
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.body.weight(.semibold)).multilineTextAlignment(.center).padding(.horizontal, 18).padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 50)
             .foregroundStyle(quiet ? look.text : look.onAccent).background(quiet ? look.raised : look.accent, in: Capsule())
-            .scaleEffect(c.isPressed ? 0.97 : 1).animation(.easeOut(duration: 0.12), value: c.isPressed).contentShape(Capsule())
+            .opacity(enabled ? 1 : 0.38).scaleEffect(c.isPressed ? 0.97 : 1).animation(.easeOut(duration: 0.12), value: c.isPressed).contentShape(Capsule())
     }
 }
 struct RoundButton: ButtonStyle {
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
-        c.label.font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).foregroundStyle(look.text).background(look.raised, in: Circle()).opacity(c.isPressed ? 0.7 : 1).contentShape(Circle())
+        c.label.font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).foregroundStyle(look.text).background(look.raised, in: Circle()).opacity(!enabled ? 0.38 : c.isPressed ? 0.7 : 1).contentShape(Circle())
     }
 }
 
@@ -62,6 +64,10 @@ struct Still: View {
     }
 }
 
+extension View {
+    /// Stops scrolled words running under the clock.
+    func coveredClock(_ c: Color) -> some View { overlay(alignment: .top) { c.frame(height: 0).background(c, ignoresSafeAreaEdges: .top).accessibilityHidden(true) } }
+}
 extension Day {
     var long: String { noon.formatted(.dateTime.weekday(.wide).day().month(.wide)) }
     var weekday: String { noon.formatted(.dateTime.weekday(.wide)) }

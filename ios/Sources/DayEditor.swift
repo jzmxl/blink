@@ -117,6 +117,7 @@ struct NothingHere: View {
             case .hidden: Text("This day is left out of your films.").foregroundStyle(look.soft); Button("Show this day") { app.change(day) { $0.hidden = false } }.buttonStyle(MainButton()).fixedSize()
             case .inCloud: Text("Open that day in Photos to bring its clips back onto this iPhone. Blink never downloads anything itself.").foregroundStyle(look.soft)
             case .skipped: Text("Blink found only saved videos or paperwork.").foregroundStyle(look.soft)
+                if let i = app.clips(day).first { Button("Use one anyway") { app.use(i, on: day) }.buttonStyle(MainButton()).fixedSize() }
             default: EmptyView()
             }
         }.multilineTextAlignment(.center).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity).background(look.raised, in: RoundedRectangle(cornerRadius: 20))
