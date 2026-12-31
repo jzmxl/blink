@@ -32,7 +32,7 @@ jobs:
 
   pictures:
     # Several kinds of Mac, for when one kind is all busy.
-    strategy: { fail-fast: false, matrix: { mac: [macos-26, macos-15-intel] } }
+    strategy: { fail-fast: false, matrix: { mac: [macos-26, macos-15-intel], job: [films, screens] } }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 80
     steps:
@@ -45,10 +45,10 @@ jobs:
           xcodebuild build -project Blink.xcodeproj -scheme Blink -destination "id=$ID" -derivedDataPath sim "OTHER_SWIFT_FLAGS=$PATIENT" > ../sim.log 2>&1 || { grep -E "error:|BUILD" -A2 ../sim.log | sort -u | head -120; exit 1; }
           xcrun simctl bootstatus "$ID" -b > /dev/null
       - name: Try every screen and make films
-        run: test/screens.sh "$ID" ios/sim/Build/Products/Debug-iphonesimulator/Blink.app out
+        run: test/screens.sh "$ID" ios/sim/Build/Products/Debug-iphonesimulator/Blink.app out ${{ matrix.job }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'pictures-${{ matrix.mac }}', path: out, retention-days: 7 }
+        with: { name: '${{ matrix.job }}-${{ matrix.mac }}', path: out, retention-days: 7 }
 
   # Only when "Run workflow" is pressed, so an unchecked build never goes out by itself.
   publish:

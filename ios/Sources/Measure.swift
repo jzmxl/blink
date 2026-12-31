@@ -121,14 +121,19 @@ private enum Eyes {
     }
 
     private static func look(_ image: CGImage) -> Seen {
-        let run = VNImageRequestHandler(cgImage: image), quality = VNDetectFaceCaptureQualityRequest(), looks = VNCalculateImageAestheticsScoresRequest()
+        let run = VNImageRequestHandler(cgImage: image)
         var found: [VNFaceObservation] = [], beauty = 0.0, paperwork = false
-        do { try run.perform([quality]); found = quality.results ?? [] } catch {
-            Trial.note("face quality: \(error.localizedDescription)")
-            let plain = VNDetectFaceRectanglesRequest(); do { try run.perform([plain]); found = plain.results ?? [] } catch { Trial.note("faces: \(error.localizedDescription)") }
-        }
-        let best = found.map { (box: $0.boundingBox, worth: worth($0.boundingBox, Double($0.faceCaptureQuality ?? 0.5))) }.max { $0.worth < $1.worth }
+        #if targetEnvironment(simulator)
+        // The simulator has no neural engine, and the newer checks never answer there.
+        let plain = VNDetectFaceRectanglesRequest(); plain.usesCPUOnly = true
+        do { try run.perform([plain]); found = plain.results ?? [] } catch { Trial.note("faces: \(error.localizedDescription)") }
+        #else
+        let quality = VNDetectFaceCaptureQualityRequest(), looks = VNCalculateImageAestheticsScoresRequest()
+        if (try? run.perform([quality])) != nil { found = quality.results ?? [] }
+        else { let plain = VNDetectFaceRectanglesRequest(); if (try? run.perform([plain])) != nil { found = plain.results ?? [] } }
         if (try? run.perform([looks])) != nil, let r = looks.results?.first { beauty = max(0, min(1, (Double(r.overallScore) + 0.3) / 1.1)); paperwork = r.isUtility }
+        #endif
+        let best = found.map { (box: $0.boundingBox, worth: worth($0.boundingBox, Double($0.faceCaptureQuality ?? 0.5))) }.max { $0.worth < $1.worth }
         return (best?.worth ?? 0, beauty, paperwork, best.map { [Double($0.box.midX), 1 - Double($0.box.midY)] })
     }
     /// A clear face counts for more than somebody far away in the background.

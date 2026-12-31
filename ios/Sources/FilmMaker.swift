@@ -8,7 +8,7 @@ struct FilmOptions: Equatable {
 }
 
 /// Joins the chosen seconds into one film. Reads a day, draws it, writes it, then moves on, so a year needs no more memory than a day.
-final class FilmMaker {
+final class FilmMaker: @unchecked Sendable {
     enum Trouble: LocalizedError {
         case nothing, writing(Error?)
         var errorDescription: String? {
@@ -18,7 +18,7 @@ final class FilmMaker {
             }
         }
     }
-    static let frames = 30, rate = 44_100, perFrame = 1_470
+    static let frames = 30, rate = 44_100
 
     private let options: FilmOptions, size: CGSize, drawing = CIContext(options: [.cacheIntermediates: false]), colour = CGColorSpace(name: CGColorSpace.itur_709)!
     init(_ o: FilmOptions) { options = o; size = o.size }
@@ -38,51 +38,88 @@ final class FilmMaker {
         guard writer.startWriting() else { throw Trouble.writing(writer.error) }
         writer.startSession(atSourceTime: .zero)
 
-        let format = try Self.soundFormat(), music = options.music.map(Music.init)
-        var frame = 0, left: [Day] = []
+        // Picture and sound are fed separately. The writer sometimes wants more of one before it will take any more of the other,
+        // so feeding them in turn can leave it and us waiting for each other for ever.
+        let shelf = Shelf { [self] n in guard segments.indices.contains(n) else { return nil }; return await open(segments[n].pick) }
         do {
-            for (n, s) in segments.enumerated() {
-                try Task.checkCancellation()
-                progress(Double(n) / Double(segments.count), s.day)
-                guard let source = try await open(s.pick) else { left.append(s.day); continue }
-                let label = options.date ? DateLabel.image(s.day, options.look, size) : nil
-                var heard = options.sound ? await source.sound() : [Float](repeating: 0, count: Self.rate * 2)
-                if let music {
-                    let tune = await music.next(Self.rate)
-                    for i in heard.indices { heard[i] = max(-1, min(1, heard[i] * 0.55 + tune[i] * 0.75)) }
-                }
-                for k in 0..<Self.frames {
-                    let at = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(Self.frames))
-                    let seen = await source.frame(k)
-                    try await wait(picture, writer)
-                    try autoreleasepool {
-                        guard let pool = pixels.pixelBufferPool else { throw Trouble.writing(writer.error) }
-                        var made: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
-                        guard let b = made else { throw Trouble.writing(writer.error) }
-                        var image = lay(seen, s.pick.focus); if let label { image = label.composited(over: image) }
-                        drawing.render(image, to: b, bounds: CGRect(origin: .zero, size: size), colorSpace: colour)
-                        if !pixels.append(b, withPresentationTime: at) { throw Trouble.writing(writer.error) }
-                    }
-                    try await wait(sound, writer)
-                    let from = k * Self.perFrame * 2, part = Array(heard[from..<(from + Self.perFrame * 2)])
-                    if !sound.append(try Self.soundBuffer(part, at: frame * Self.perFrame, format)) { throw Trouble.writing(writer.error) }
-                    frame += 1
-                }
-                source.close(); if s.pick.kind == .live { Library.forget(s.pick.id) }
+            let left = try await withThrowingTaskGroup(of: [Day].self) { both in
+                both.addTask { [self] in try await pictures(segments, shelf, picture, pixels, writer, progress) }
+                both.addTask { [self] in try await sounds(segments, shelf, sound, writer); return [] }
+                var left: [Day] = []; for try await x in both { left += x }; return left
             }
-            if frame == 0 { throw Trouble.nothing }
-            picture.markAsFinished(); sound.markAsFinished()
+            if left.count == segments.count { throw Trouble.nothing }
             await writer.finishWriting()
             guard writer.status == .completed else { throw Trouble.writing(writer.error) }
+            return left
         } catch { if writer.status == .writing { writer.cancelWriting() }; try? FileManager.default.removeItem(at: url); throw error }
-        return left
     }
 
-    private func wait(_ i: AVAssetWriterInput, _ w: AVAssetWriter) async throws {
+    private func pictures(_ segments: [Segment], _ shelf: Shelf, _ input: AVAssetWriterInput, _ pixels: AVAssetWriterInputPixelBufferAdaptor, _ writer: AVAssetWriter, _ progress: @escaping (Double, Day) -> Void) async throws -> [Day] {
+        var frame = 0, left: [Day] = []
+        for (n, s) in segments.enumerated() {
+            try Task.checkCancellation()
+            progress(Double(n) / Double(segments.count), s.day)
+            guard let source = await shelf.take(n) else { left.append(s.day); continue }
+            let label = options.date ? DateLabel.image(s.day, options.look, size) : nil
+            for k in 0..<Self.frames {
+                let seen = await source.frame(k)
+                try await wait(input, writer, "picture")
+                try autoreleasepool {
+                    guard let pool = pixels.pixelBufferPool else { throw Trouble.writing(writer.error) }
+                    var made: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
+                    guard let b = made else { throw Trouble.writing(writer.error) }
+                    var image = lay(seen, s.pick.focus); if let label { image = label.composited(over: image) }
+                    drawing.render(image, to: b, bounds: CGRect(origin: .zero, size: size), colorSpace: colour)
+                    if !pixels.append(b, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(Self.frames))) { throw Trouble.writing(writer.error) }
+                }
+                frame += 1
+            }
+            source.close(); await shelf.done(n); Trial.note("film \(s.day.key)")
+        }
+        input.markAsFinished(); return left
+    }
+
+    private func sounds(_ segments: [Segment], _ shelf: Shelf, _ input: AVAssetWriterInput, _ writer: AVAssetWriter) async throws {
+        let format = try Self.soundFormat(), music = options.music.map(Music.init), part = Self.rate / 10
+        var at = 0
+        for n in segments.indices {
+            try Task.checkCancellation()
+            guard let source = await shelf.take(n) else { continue }
+            var heard = options.sound ? await source.sound() : [Float](repeating: 0, count: Self.rate * 2)
+            if let music {
+                let tune = await music.next(Self.rate)
+                for i in heard.indices { heard[i] = max(-1, min(1, heard[i] * 0.55 + tune[i] * 0.75)) }
+            }
+            for k in 0..<10 {
+                try await wait(input, writer, "sound")
+                if !input.append(try Self.soundBuffer(Array(heard[(k * part * 2)..<((k + 1) * part * 2)]), at: at, format)) { throw Trouble.writing(writer.error) }
+                at += part
+            }
+            await shelf.done(n)
+        }
+        input.markAsFinished()
+    }
+
+    private func wait(_ i: AVAssetWriterInput, _ w: AVAssetWriter, _ what: String) async throws {
+        var turns = 0
         while !i.isReadyForMoreMediaData {
             if w.status != .writing { throw Trouble.writing(w.error) }
-            try await Task.sleep(for: .milliseconds(3))
+            try await Task.sleep(for: .milliseconds(3)); turns += 1
+            if turns == 2_000 { Trial.note("waiting to write \(what)") }
+            if turns > 20_000 { throw Trouble.writing(nil) }
         }
+    }
+
+    /// Opens each day once, for both the picture and the sound, and lets go of it when both have finished.
+    private actor Shelf {
+        private var open: [Int: Task<Source?, Never>] = [:], finished: [Int: Int] = [:]
+        private let make: @Sendable (Int) async -> Source?
+        init(_ make: @escaping @Sendable (Int) async -> Source?) { self.make = make }
+        func take(_ n: Int) async -> Source? {
+            if open[n] == nil { let make = make; open[n] = Task { await make(n) } }
+            return await open[n]!.value
+        }
+        func done(_ n: Int) { finished[n, default: 0] += 1; if finished[n] == 2 { open[n] = nil; finished[n] = nil } }
     }
 
     // MARK: Drawing
@@ -101,7 +138,7 @@ final class FilmMaker {
         return placed(whole).composited(over: soft)
     }
 
-    private func open(_ p: Pick) async throws -> Source? {
+    private func open(_ p: Pick) async -> Source? {
         if p.kind == .photo {
             guard let i = await Library.still(p.id, side: 2200), let c = CIImage(image: i, options: [.applyOrientationProperty: true]) else { return nil }
             let turned = i.cgImage != nil && i.imageOrientation != .up ? CIImage(cgImage: i.upright.cgImage!) : c
@@ -133,9 +170,9 @@ final class FilmMaker {
 }
 
 /// Where one day's frames and sound come from.
-private protocol Source { func frame(_ k: Int) async -> CIImage; func sound() async -> [Float]; func close() }
+private protocol Source: Sendable { func frame(_ k: Int) async -> CIImage; func sound() async -> [Float]; func close() }
 
-private final class Photo: Source {
+private final class Photo: Source, @unchecked Sendable {
     private let picture: CIImage
     init(_ c: CIImage) { picture = c }
     /// A slow zoom, so a photo doesn't sit still among moving clips.
@@ -147,7 +184,7 @@ private final class Photo: Source {
     func close() {}
 }
 
-private final class Clip: Source {
+private final class Clip: Source, @unchecked Sendable {
     private let film: AVAsset, start: Double, queue = DispatchQueue(label: "blink.clip", qos: .userInitiated)
     private var reader: Frames?, slow: AVAssetImageGenerator?, shown = CIImage.black, waiting: (at: Double, image: CIImage)?
     /// Set once HDR clips have got stuck on this iPhone, so the rest go straight to the other way.

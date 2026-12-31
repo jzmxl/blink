@@ -41,6 +41,7 @@ import UniformTypeIdentifiers
                     if !missing.isEmpty { note = "\(count(missing.count, "day was", "days were")) left out, as the clips are only in iCloud or have been deleted." }
                     await look(); UINotificationFeedbackGenerator().notificationOccurred(.success); return
                 } catch is CancellationError { return } catch {
+                    Trial.note("film failed: \(error)")
                     guard left, attempt < 6 else { note = error.localizedDescription; return }
                     while !here { try? await Task.sleep(for: .milliseconds(300)); if Task.isCancelled { return } }
                     making?.share = 0; making?.again = true

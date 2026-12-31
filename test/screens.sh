@@ -1,6 +1,7 @@
 #!/bin/bash
-# Fills a simulated iPhone with a pretend camera roll, then opens every screen and makes two films. screens.sh <device id> <app> <output folder>
-ID=$1; APP=$2; O=$3; A=uk.co.jzmxl.blink; M="$PWD/test/media"; mkdir -p "$O"
+# Fills a simulated iPhone with a pretend camera roll, then opens every screen, or makes three films from December.
+# screens.sh <device id> <app> <output folder> <screens or films>
+ID=$1; APP=$2; O=$3; JOB=$4; A=uk.co.jzmxl.blink; M="$PWD/test/media"; mkdir -p "$O"
 xcrun simctl install "$ID" "$APP"; xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 show() { xcrun simctl launch --terminate-running-process "$ID" $A -AppleLanguages "(en-GB)" -AppleLocale en_GB -year 2026 "$@" > /dev/null; }
 shot() { xcrun simctl io "$ID" screenshot "$O/$1.png" 2> /dev/null; }
@@ -14,10 +15,12 @@ xcrun simctl privacy "$ID" grant photos $A; allowed "usual way" || {
   xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null; allowed "in the settings file"; } || {
   brew tap wix/brew > /dev/null 2>&1; brew install applesimutils > /dev/null 2>&1; applesimutils --byId "$ID" --bundle $A --setPermissions "photos=YES" >> "$O/access.txt" 2>&1; allowed "with applesimutils"; } || { shot 01stuck; echo "photos weren't allowed"; cat "$O/access.txt"; exit 1; }
 xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
+if [ "$JOB" = films ]; then S=$(mktemp -d); cp "$M"/* "$S/"; grep "^2026-12" "$M/plan.txt" > "$S/plan.txt"; M=$S; fi; DAYS=$(cut -c1-10 "$M/plan.txt" | sort -u | wc -l)
 show -seed "$M"; for i in $(seq 150); do sleep 3; [ -f "$D/Documents/seeded.txt" ] && break; done; cp "$D/Documents/seeded.txt" "$O/" || echo "never seeded"
 show -look wall; sleep 6; shot 01looking; S=$(date +%s)
-for i in $(seq 260); do sleep 5; n=$(grep -c " done$" "$D/Documents/notes.txt"); [ "$n" -ge 166 ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; cp "$D/Documents/notes.txt" "$O/"; echo "nothing was measured"; exit 1; }; done; sleep 3
+for i in $(seq 260); do sleep 5; n=$(grep -c " done$" "$D/Documents/notes.txt"); [ "$n" -ge "$DAYS" ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; cp "$D/Documents/notes.txt" "$O/"; echo "nothing was measured"; exit 1; }; done; sleep 3
 echo "measured $n days in $(($(date +%s) - S)) seconds" | tee "$O/measured.txt"; cp "$D/Library/Application Support/Blink/diary.json" "$D/Documents/notes.txt" "$O/"
+if [ "$JOB" = screens ]; then
 for l in wall strip tear; do
   show -look $l; sleep 7; shot $l-days; show -look $l -day 2026-12-12; sleep 7; shot $l-choices; show -look $l -day 2026-12-03; sleep 5; shot $l-nothing
   show -look $l -screen play -day 2026-12-06; sleep 5; for k in 1 2 3; do shot $l-play$k; done
@@ -26,12 +29,13 @@ done
 show -look wall -screen edit -day 2026-12-08; sleep 8; shot wall-edit; show -look tear -screen edit -day 2026-12-10; sleep 8; shot tear-live
 show -look strip -day 2026-12-13; sleep 7; shot strip-photo; show -look wall -year 2024; sleep 5; shot wall-emptyyear
 xcrun simctl ui "$ID" content_size accessibility-large; for s in films settings days; do show -look wall -screen $s; sleep 6; shot big-$s; done; show -look strip; sleep 6; shot big-strip; xcrun simctl ui "$ID" content_size large
+fi
 film() { # film <name> <extra arguments>: makes December and waits for it
   local n=$1; shift; rm -f "$D/Library/Application Support/Blink/Films/"*; show -screen make -whole NO "$@"; sleep 6; shot making-$n
   [ "$n" = upright ] && { lsof -nP -i -a -p "$(pgrep -x Blink | head -1)" > "$O/connections.txt" 2>&1; xcrun simctl launch "$ID" com.apple.Preferences > /dev/null; sleep 8; xcrun simctl launch "$ID" $A > /dev/null; }
-  for i in $(seq 90); do sleep 4; ls "$D/Library/Application Support/Blink/Films/"*.mp4 > /dev/null 2>&1 && break; done; sleep 3; shot made-$n; cp "$D/Library/Application Support/Blink/Films/"*.mp4 "$O/$n.mp4" || echo "no $n film"
+  for i in $(seq 75); do sleep 4; ls "$D/Library/Application Support/Blink/Films/"*.mp4 > /dev/null 2>&1 && break; done; sleep 3; shot made-$n; cp "$D/Library/Application Support/Blink/Films/"*.mp4 "$O/$n.mp4" || echo "no $n film"
 }
-film upright -look tear -fill NO -date YES; film wide -look strip -upright NO -fill YES -date YES -music "$M/tune.m4a"; film sound -look wall -fill YES
+if [ "$JOB" = films ]; then film upright -look tear -fill NO -date YES; film wide -look strip -upright NO -fill YES -date YES -music "$M/tune.m4a"; film sound -look wall -fill YES; fi; cp "$D/Documents/notes.txt" "$O/"
 find "$D/Library" "$D/Documents" "$D/tmp" -type f | sed "s|$D||" | grep -v Caches/com.apple > "$O/files.txt"; for f in "$D/Library/Application Support/Blink" "$D/Library/Application Support/Blink/diary.json"; do xattr -p com.apple.metadata:com_apple_backup_excludeItem "$f" > /dev/null 2>&1 && echo "not backed up: $f" >> "$O/files.txt"; done
 for f in $(ls ~/Library/Logs/DiagnosticReports 2> /dev/null | grep -i blink | head -3); do cp ~/Library/Logs/DiagnosticReports/$f "$O/crash-$f.txt"; done
 cd "$O" && for f in *.png; do sips -Z 1100 "$f" > /dev/null; done; ls
