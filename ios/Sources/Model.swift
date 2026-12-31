@@ -255,6 +255,8 @@ extension FilmRange {
         case .year(let y): String(y)
         case .month(let y, let m): "\(Day(y, m, 1).monthName) \(y)"
         case .dates(let a, let b): a == b ? a.short : "\(min(a, b).short) to \(max(a, b).short)"
+        case .best(let y): "\(y) in a minute"
+        case .project: "Project"
         }
     }
 }
