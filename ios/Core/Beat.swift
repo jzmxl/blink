@@ -6,17 +6,28 @@ enum Beat {
     static func find(_ x: [Float], rate: Double) -> [Double] {
         let hop = max(1, Int(rate / 100)), n = x.count / hop, tick = Double(hop) / rate
         guard n > 400 else { return [] }
-        // How loud each hundredth of a second is, then how much louder than the one before.
-        var loud = [Double](repeating: 0, count: n)
-        x.withUnsafeBufferPointer { p in for i in 0..<n { var e = 0.0; for k in 0..<hop { let v = Double(p[i * hop + k]); e += v * v }; loud[i] = log1p(1_000 * e / Double(hop)) } }
+        // How loud the bass, the middle and the top are, a hundredth of a second at a time. A drum under loud chords only shows up in its own part.
+        var parts = [[Double]](repeating: [Double](repeating: 0, count: n), count: 3)
+        let low = 1 - exp(-2 * .pi * 150 / rate), high = 1 - exp(-2 * .pi * 2_500 / rate)
+        x.withUnsafeBufferPointer { p in
+            var a = 0.0, a2 = 0.0, b = 0.0
+            for i in 0..<n { var e0 = 0.0, e1 = 0.0, e2 = 0.0
+                for k in 0..<hop { let v = Double(p[i * hop + k]); a += low * (v - a); a2 += low * (a - a2); b += high * (v - b); e0 += a2 * a2; e1 += (b - a) * (b - a); e2 += (v - b) * (v - b) }
+                parts[0][i] = e0; parts[1][i] = e1; parts[2][i] = e2 }
+        }
+        // How much louder each moment is than the one before.
         var rise = [Double](repeating: 0, count: n)
-        for i in 1..<n { rise[i] = max(0, loud[i] - loud[i - 1]) }
+        for q in parts {
+            var before = log1p(1_000 * (q[0] + q[1]) / Double(2 * hop))
+            for i in 1..<(n - 1) { let now = log1p(1_000 * (q[i] + q[i + 1]) / Double(2 * hop)); rise[i] += max(0, now - before); before = now }
+        }
         // Take away the local average, so a loud chorus doesn't drown out a quiet verse.
         var sum = 0.0; let half = 40; var flat = rise
         for i in 0..<min(n, half) { sum += rise[i] }
         for i in 0..<n { if i + half < n { sum += rise[i + half] }; if i - half - 1 >= 0 { sum -= rise[i - half - 1] }; flat[i] = max(0, rise[i] - sum / Double(min(n, i + half + 1) - max(0, i - half))) }
         let mean = flat.reduce(0, +) / Double(n), spread = (flat.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(n)).squareRoot()
-        guard spread > 1e-6 else { return [] }
+        // Anything smaller than this is the wobble of a compressed file, not a drum.
+        guard spread > 0.03 else { return [] }
         for i in 0..<n { flat[i] = (flat[i] - mean) / spread }
 
         // The gap that repeats most strongly, leaning towards 120 beats a minute.

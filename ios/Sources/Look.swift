@@ -44,15 +44,17 @@ struct RoundButton: ButtonStyle {
 
 /// A picture that fills its space, and loads when it's needed.
 struct Still: View {
-    let pick: Pick, side: CGFloat, opening: Bool
+    let cut: Cut, side: CGFloat, opening: Bool
     @State private var image: UIImage?
+    /// The same picture, lighter or darker.
+    @State private var lit: UIImage?
     @Environment(\.look) private var look
-    init(pick: Pick, side: CGFloat, opening: Bool = true) { self.pick = pick; self.side = side; self.opening = opening; _image = State(initialValue: Pictures.shared.ready(pick, side)) }
+    private var pick: Pick { cut.pick }
+    init(cut: Cut, side: CGFloat, opening: Bool = true) { self.cut = cut; self.side = side; self.opening = opening; _image = State(initialValue: Pictures.shared.ready(cut.pick, side)) }
+    init(pick: Pick, side: CGFloat, opening: Bool = true) { self.init(cut: Cut(pick), side: side, opening: opening) }
     var body: some View {
         look.raised.overlay {
-            GeometryReader { g in
-                if let image { let r = Rules.filled(image.size.width, image.size.height, into: g.size.width, g.size.height, focus: pick.focus); Image(uiImage: image).resizable().frame(width: r.w, height: r.h).offset(x: r.x, y: r.y) }
-            }
+            GeometryReader { g in if let i = (cut.light == 0 ? nil : lit) ?? image { Placed(image: i, cut: cut, space: g.size) } }
         }.clipped().accessibilityHidden(true)
             .task(id: "\(pick.id)|\(Int(pick.start * 10))|\(Int(side))") {
                 // The picture Photos already has comes first, then the frame that was chosen.
@@ -61,6 +63,20 @@ struct Still: View {
                 try? await Task.sleep(for: .milliseconds(80)); if Task.isCancelled { return }
                 if let i = await Pictures.shared.opening(pick, side), !Task.isCancelled { image = i }
             }
+            .task(id: Lighting(light: cut.light, of: image.map(ObjectIdentifier.init))) {
+                guard cut.light != 0, let image else { lit = nil; return }
+                let i = await Exposure.picture(image, cut.light); if !Task.isCancelled { lit = i }
+            }
+    }
+    private struct Lighting: Equatable { var light: Double, of: ObjectIdentifier? }
+}
+private struct Placed: View {
+    let image: UIImage, cut: Cut, space: CGSize
+    var body: some View {
+        let r = Rules.framed(image.size.width, image.size.height, into: space.width, space.height, cut), sideways = cut.turn % 2 != 0
+        Image(uiImage: image).resizable().frame(width: sideways ? r.h : r.w, height: sideways ? r.w : r.h)
+            .rotationEffect(.degrees(Double(cut.turn) * 90)).scaleEffect(x: cut.flip ? -1 : 1, y: 1)
+            .frame(width: r.w, height: r.h).offset(x: r.x, y: r.y)
     }
 }
 
@@ -71,6 +87,7 @@ extension View {
 extension Day {
     var long: String { noon.formatted(.dateTime.weekday(.wide).day().month(.wide)) }
     var weekday: String { noon.formatted(.dateTime.weekday(.wide)) }
+    var short: String { noon.formatted(.dateTime.day().month(.abbreviated).year()) }
     var monthName: String { noon.formatted(.dateTime.month(.wide)) }
 }
 @MainActor enum Tap {
@@ -78,3 +95,20 @@ extension Day {
     static func small() { tick.selectionChanged() }
     static func big() { thud.impactOccurred() }
 }
+
+/// A row of choices where one is on.
+struct Choices<T: Hashable, Face: View>: View {
+    let all: [T]; @Binding var on: T; let name: (T) -> String; @ViewBuilder let face: (T) -> Face
+    @Environment(\.look) private var look
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(all, id: \.self) { x in
+                Button { on = x; Tap.small() } label: {
+                    face(x).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 48)
+                        .foregroundStyle(x == on ? look.onAccent : look.text).background(x == on ? look.accent : look.raised, in: RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(name(x)).accessibilityAddTraits(x == on ? .isSelected : [])
+            }
+        }
+    }
+}
+extension Choices where Face == Text { init(_ all: [T], on: Binding<T>, name: @escaping (T) -> String) { self.init(all: all, on: on, name: name) { Text(name($0)) } } }

@@ -1,7 +1,19 @@
 import AVFoundation
 import SwiftUI
 
-/// Plays day after day, a second each. Three players take turns, so the next clip is ready before it's needed.
+extension CALayer {
+    /// Puts a clip where it should sit in a space, once it's been turned, flipped and zoomed.
+    func place(_ shape: CGSize, _ cut: Cut, in box: CGSize) {
+        let r = Rules.framed(shape.width, shape.height, into: box.width, box.height, cut), sideways = cut.turn % 2 != 0
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        setAffineTransform(.identity)
+        bounds = CGRect(x: 0, y: 0, width: sideways ? r.h : r.w, height: sideways ? r.w : r.h); position = CGPoint(x: r.x + r.w / 2, y: r.y + r.h / 2)
+        setAffineTransform(cut.stance); CATransaction.commit()
+    }
+}
+extension Cut { var stance: CGAffineTransform { CGAffineTransform(rotationAngle: CGFloat(turn) * .pi / 2).concatenating(CGAffineTransform(scaleX: flip ? -1 : 1, y: 1)) } }
+
+/// Plays clip after clip. Three players take turns, so the next clip is ready before it's needed.
 @MainActor final class Reel: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var index = 0
@@ -15,7 +27,7 @@ import SwiftUI
         for s in slots { s.autoresizingMask = [.flexibleWidth, .flexibleHeight]; s.isHidden = true; view.addSubview(s) }
     }
 
-    /// Plays from a day to the end. `moved` is told about each new day as it appears.
+    /// Plays from a clip to the end. `moved` is told about each new clip as it appears.
     func play(_ list: [Segment], from start: Int, sound: Bool, moved: @escaping (Segment) -> Void) {
         stop(); guard !list.isEmpty else { return }
         segments = list; index = min(max(0, start), list.count - 1); playing = true
@@ -34,7 +46,7 @@ import SwiftUI
                 if let old = shown, old !== s { old.rest() }
                 shown = s
                 for k in 1...2 where i + k < list.count && slot(i + k) !== s { slot(i + k).prepare(list[i + k], i + k, sound: sound) }
-                try? await Task.sleep(until: began + .seconds(Rules.second), clock: .continuous)
+                try? await Task.sleep(until: began + .seconds(list[i].cut.span), clock: .continuous)
                 if Task.isCancelled { return }
             }
             finish()
@@ -49,7 +61,8 @@ import SwiftUI
 
     private final class Slot: UIView {
         private let film = AVPlayerLayer(), photo = UIImageView(), player = AVPlayer()
-        private var number = -1, load: Task<Bool, Never>?, isPhoto = false, shape = CGSize.zero, focus: [Double]?
+        private var number = -1, load: Task<Bool, Never>?, shape = CGSize.zero, cut: Cut?
+        private var isPhoto: Bool { cut?.pick.kind == .photo }
         override init(frame: CGRect) {
             super.init(frame: frame); backgroundColor = .black; clipsToBounds = true
             film.player = player; film.videoGravity = .resizeAspectFill; layer.addSublayer(film); addSubview(photo)
@@ -57,19 +70,21 @@ import SwiftUI
         }
         required init?(coder: NSCoder) { nil }
         override func layoutSubviews() { place() }
-        private func place() {
-            let r = Rules.filled(shape.width, shape.height, into: bounds.width, bounds.height, focus: focus), box = CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
-            if isPhoto { photo.bounds.size = box.size; photo.center = CGPoint(x: box.midX, y: box.midY) } else { CATransaction.begin(); CATransaction.setDisableActions(true); film.frame = box; CATransaction.commit() }
-        }
+        private func place() { guard let cut else { return }; (isPhoto ? photo.layer : film).place(shape, cut, in: bounds.size) }
 
         func prepare(_ s: Segment, _ n: Int, sound: Bool) {
             guard number != n else { return }
-            empty(); number = n; player.isMuted = !sound; isPhoto = s.pick.kind == .photo; focus = s.pick.focus; photo.isHidden = !isPhoto; film.isHidden = isPhoto
-            let p = s.pick
+            empty(); let c = s.cut, p = c.pick; number = n; cut = c; player.isMuted = !sound; player.volume = Float(c.volume); photo.isHidden = !isPhoto; film.isHidden = isPhoto
             load = Task {
-                if p.kind == .photo { photo.image = await Pictures.shared.still(p.id, 1100); shape = photo.image?.size ?? .zero; place(); return photo.image != nil }
+                if p.kind == .photo {
+                    guard let i = await Pictures.shared.still(p.id, 1100) else { return false }
+                    let lit = await Exposure.picture(i, c.light); if Task.isCancelled { return false }
+                    photo.image = lit; shape = lit.size; place(); return true
+                }
                 guard let a = try? await Library.film(p.id, p.kind), !Task.isCancelled else { return false }
-                let i = AVPlayerItem(asset: a); i.forwardPlaybackEndTime = CMTime(seconds: p.start + Rules.second + 0.1, preferredTimescale: 600); player.replaceCurrentItem(with: i)
+                let i = AVPlayerItem(asset: a); i.forwardPlaybackEndTime = CMTime(seconds: p.start + c.span + 0.1, preferredTimescale: 600)
+                if c.light != 0 { let d = Exposure.Dial(); d.light = c.light; i.videoComposition = await Exposure.composition(a, d); if Task.isCancelled { return false } }
+                player.replaceCurrentItem(with: i)
                 for _ in 0..<150 where i.status == .unknown { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return false } }
                 guard i.status == .readyToPlay else { return false }
                 shape = i.presentationSize; place()
@@ -78,12 +93,11 @@ import SwiftUI
         }
         func ready() async -> Bool { await load?.value ?? false }
         func start() {
-            guard isPhoto else { player.play(); return }
-            photo.transform = .identity
-            if !UIAccessibility.isReduceMotionEnabled { UIView.animate(withDuration: Rules.second + 0.2, delay: 0, options: .curveLinear) { self.photo.transform = CGAffineTransform(scaleX: 1.07, y: 1.07) } }
+            guard isPhoto, let cut else { player.play(); return }
+            if !UIAccessibility.isReduceMotionEnabled { let k = 1 + Rules.drift(cut.span); UIView.animate(withDuration: cut.span + 0.1, delay: 0, options: .curveLinear) { self.photo.transform = cut.stance.scaledBy(x: k, y: k) } }
         }
         func rest() { player.pause(); isHidden = true }
-        func empty() { load?.cancel(); load = nil; number = -1; player.pause(); player.replaceCurrentItem(with: nil); photo.layer.removeAllAnimations(); photo.transform = .identity; photo.image = nil; isHidden = true }
+        func empty() { load?.cancel(); load = nil; number = -1; cut = nil; shape = .zero; player.pause(); player.replaceCurrentItem(with: nil); photo.layer.removeAllAnimations(); photo.transform = .identity; photo.image = nil; isHidden = true }
     }
 }
 
@@ -105,45 +119,54 @@ struct ReelView: UIViewRepresentable {
     }
 }
 
-/// Plays one second round and round, and follows along as it's moved.
+/// Plays one clip round and round, and follows along as it's changed.
 struct LoopView: UIViewRepresentable {
-    let pick: Pick, sound: Bool, moving: Bool
+    let cut: Cut, sound: Bool, moving: Bool
     func makeUIView(context: Context) -> LoopPlayer { LoopPlayer(frame: .zero) }
-    func updateUIView(_ v: LoopPlayer, context: Context) { v.show(pick, sound: sound, moving: moving) }
+    func updateUIView(_ v: LoopPlayer, context: Context) { v.show(cut, sound: sound, moving: moving) }
     static func dismantleUIView(_ v: LoopPlayer, coordinator: ()) { v.close() }
 }
 final class LoopPlayer: UIView {
-    private let player = AVPlayer(), film = AVPlayerLayer(); private var shape = CGSize.zero, focus: [Double]?, id: String?, start = 0.0, watch: Any?, load: Task<Void, Never>?, moving = false, seeking = false
+    private let player = AVPlayer(), film = AVPlayerLayer(), dial = Exposure.Dial()
+    private var shape = CGSize.zero, cut: Cut?, asset: AVAsset?, watch: Any?, load: Task<Void, Never>?, moving = false, seeking = false, lit = false
     override init(frame: CGRect) { super.init(frame: frame); film.player = player; film.videoGravity = .resizeAspectFill; layer.addSublayer(film); player.actionAtItemEnd = .none; clipsToBounds = true }
     required init?(coder: NSCoder) { nil }
 
-    override func layoutSubviews() {
-        let r = Rules.filled(shape.width, shape.height, into: bounds.width, bounds.height, focus: focus)
-        CATransaction.begin(); CATransaction.setDisableActions(true); film.frame = CGRect(x: r.x, y: r.y, width: r.w, height: r.h); CATransaction.commit()
-    }
+    override func layoutSubviews() { if let cut { film.place(shape, cut, in: bounds.size) } }
 
-    func show(_ p: Pick, sound: Bool, moving: Bool) {
-        player.isMuted = !sound
-        if id != p.id {
-            close(); id = p.id; start = p.start; self.moving = moving; focus = p.focus; film.isHidden = true
+    func show(_ c: Cut, sound: Bool, moving: Bool) {
+        let was = cut; if was?.pick.id != c.pick.id { close() }
+        cut = c; dial.light = c.light; player.isMuted = !sound; player.volume = Float(c.volume)
+        guard let was, was.pick.id == c.pick.id else {
+            self.moving = moving; film.isHidden = true
             load = Task {
-                guard let a = try? await Library.film(p.id, p.kind), !Task.isCancelled else { return }
-                let i = AVPlayerItem(asset: a); player.replaceCurrentItem(with: i); loop()
+                guard let a = try? await Library.film(c.pick.id, c.pick.kind), !Task.isCancelled else { return }
+                asset = a; let i = AVPlayerItem(asset: a); player.replaceCurrentItem(with: i); lighten(); loop()
                 for _ in 0..<150 where i.status == .unknown { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return } }
                 shape = i.presentationSize; film.isHidden = false; setNeedsLayout()
             }
-        } else if start != p.start || self.moving != moving { start = p.start; self.moving = moving; if moving { follow() } else { loop() } }
+            return
+        }
+        if was.turn != c.turn || was.flip != c.flip || was.zoom != c.zoom || was.pick.focus != c.pick.focus { setNeedsLayout() }
+        lighten()
+        if was.pick.start != c.pick.start || was.span != c.span || self.moving != moving { self.moving = moving; if moving { follow() } else { loop() } }
+    }
+    /// Only clips that have been lightened or darkened go the longer way round.
+    private func lighten() {
+        guard !lit, dial.light != 0, let a = asset, let i = player.currentItem else { return }
+        lit = true; Task { if let v = await Exposure.composition(a, dial), player.currentItem === i { i.videoComposition = v } }
     }
     /// While a finger is on the strip, show the frame under it.
     private func follow() {
-        player.pause(); guard !seeking else { return }; seeking = true; let to = start
+        player.pause(); guard !seeking, let to = cut?.pick.start else { return }; seeking = true
         player.seek(to: CMTime(seconds: to, preferredTimescale: 600), toleranceBefore: CMTime(value: 60, timescale: 600), toleranceAfter: CMTime(value: 60, timescale: 600)) { [weak self] _ in
-            DispatchQueue.main.async { guard let self else { return }; self.seeking = false; if self.moving && self.start != to { self.follow() } }
+            DispatchQueue.main.async { guard let self else { return }; self.seeking = false; if self.moving && self.cut?.pick.start != to { self.follow() } }
         }
     }
     private func loop() {
         if let w = watch { player.removeTimeObserver(w); watch = nil }
-        let a = CMTime(seconds: start, preferredTimescale: 600), b = CMTime(seconds: start + Rules.second, preferredTimescale: 600)
+        guard let cut else { return }
+        let a = CMTime(seconds: cut.pick.start, preferredTimescale: 600), b = CMTime(seconds: cut.pick.start + cut.span, preferredTimescale: 600)
         player.seek(to: a, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in DispatchQueue.main.async { if let self, !self.moving { self.player.play() } } }
         watch = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             guard let self, !self.moving, !self.seeking else { return }
@@ -151,5 +174,5 @@ final class LoopPlayer: UIView {
             if t >= b || end { self.seeking = true; self.player.seek(to: a, toleranceBefore: .zero, toleranceAfter: .zero) { _ in DispatchQueue.main.async { self.seeking = false; if !self.moving { self.player.play() } } } }
         }
     }
-    func close() { load?.cancel(); if let w = watch { player.removeTimeObserver(w); watch = nil }; player.pause(); player.replaceCurrentItem(with: nil); id = nil }
+    func close() { load?.cancel(); if let w = watch { player.removeTimeObserver(w); watch = nil }; player.pause(); player.replaceCurrentItem(with: nil); cut = nil; asset = nil; lit = false; seeking = false }
 }

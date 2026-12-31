@@ -3,6 +3,7 @@ import SwiftUI
 /// Look one: the year as a wall of colour, one tile for each day.
 struct WallScreen: View {
     @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var films: Films
     @ObservedObject var reel: Reel
     @Environment(\.look) private var look
     @State private var editing: Day?
@@ -13,18 +14,18 @@ struct WallScreen: View {
                 TopLine()
                 picture.frame(minHeight: 180, idealHeight: 180, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 20))
                 HStack(spacing: 10) {
-                    Text(app.day.long).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                    if !reel.playing { DayMenu(day: app.day); Button { editing = app.day } label: { Image(systemName: "slider.horizontal.below.rectangle") }.buttonStyle(RoundButton()).accessibilityLabel("Change this day's clip") }
+                    VStack(alignment: .leading, spacing: 1) { Text(app.day.long).font(.headline); if let a = app.about(app.day) { Text(a).font(.subheadline).foregroundStyle(look.soft).lineLimit(1) } }.frame(maxWidth: .infinity, alignment: .leading)
+                    if !reel.playing { DayMenu(day: app.day); Button { editing = app.day } label: { Image(systemName: "slider.horizontal.below.rectangle") }.buttonStyle(RoundButton()).accessibilityLabel("Change this day's clips") }
                 }.frame(minHeight: 44)
                 WallView(year: app.year, day: app.day) { d in if d != app.day { reel.stop(); app.day = d; Tap.small() } }
                 PlayButton(reel: reel)
             }
-        }.sheet(item: $editing) { DaySheet(day: $0).environmentObject(app).environment(\.look, look) }
+        }.sheet(item: $editing) { DaySheet(day: $0).environmentObject(app).environmentObject(films).environment(\.look, look) }
         .onAppear { if Trial.value("screen") == "edit" { editing = app.day } }
     }
     @ViewBuilder private var picture: some View {
         ZStack {
-            if let p = app.pick(app.day) { Still(pick: p, side: 1000).accessibilityElement(children: .ignore).accessibilityLabel("Clip from \(app.day.long)").onTapGesture { if !reel.playing { editing = app.day } } } else { NothingHere(day: app.day) }
+            if let c = app.cuts(app.day).first { Still(cut: c, side: 1000).accessibilityElement(children: .ignore).accessibilityLabel("Clip from \(app.day.long)").onTapGesture { if !reel.playing { editing = app.day } }.overlay(alignment: .topTrailing) { if !reel.playing { Badges(day: app.day) } } } else { NothingHere(day: app.day) }
             ReelView(reel: reel).opacity(reel.playing ? 1 : 0).allowsHitTesting(false)
         }
     }
@@ -81,7 +82,7 @@ struct TopLine: View {
         HStack(alignment: .firstTextBaseline) {
             YearMenu(); Spacer()
             VStack(alignment: .trailing, spacing: 1) {
-                Text("\(count(app.segments.count, "day")), \(lengthWords(app.segments.count))").font(.subheadline).monospacedDigit()
+                Text("\(count(Set(app.segments.map(\.day)).count, "day")), \(lengthWords(Int(app.segments.reduce(0) { $0 + $1.cut.span }.rounded())))").font(.subheadline).monospacedDigit()
                 if let p = app.progress { Text("Looking closely, \(p.done) of \(p.of)").font(.caption).monospacedDigit().foregroundStyle(look.soft) }
             }.multilineTextAlignment(.trailing)
         }
@@ -108,20 +109,35 @@ struct PlayButton: View {
 extension AppModel {
     func playFromHere() {
         // From the last day there's nowhere to go, so start the year again.
-        let i = segments.firstIndex { $0.day >= day } ?? 0
-        reel.play(segments, from: i >= segments.count - 1 ? 0 : i, sound: sound) { [weak self] s in self?.day = s.day }
+        let i = segments.firstIndex { $0.day >= day } ?? 0, last = segments.last?.day
+        reel.play(segments, from: segments.isEmpty || segments[i].day == last ? 0 : i, sound: sound) { [weak self] s in self?.day = s.day }
+    }
+}
+
+/// How many clips a day has, and whether it's a big moment.
+struct Badges: View {
+    let day: Day
+    @EnvironmentObject private var app: AppModel
+    var body: some View {
+        let c = app.cuts(day), star = c.contains(where: \.star)
+        if c.count > 1 || star {
+            HStack(spacing: 6) { if star { Image(systemName: "star.fill").accessibilityLabel("Big moment") }; if c.count > 1 { Text("\(c.count) clips") } }
+                .font(.footnote.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 11).padding(.vertical, 6).background(.black.opacity(0.55), in: Capsule()).padding(10).allowsHitTesting(false)
+        }
     }
 }
 
 /// Uses the whole screen when there's room, and scrolls on a small phone or with very large text.
 struct Fits<Content: View>: View {
+    /// The shortest screen everything fits on.
+    var least: CGFloat = 600
     @ViewBuilder let content: Content
     @Environment(\.look) private var look
     @Environment(\.dynamicTypeSize) private var type
     var body: some View {
         GeometryReader { g in
             Group {
-                if type.isAccessibilitySize || g.size.height < 600 { ScrollView { content.padding(.vertical, 8) }.scrollIndicators(.hidden).coveredClock(look.bg) }
+                if type.isAccessibilitySize || g.size.height < least { ScrollView { content.padding(.vertical, 8) }.scrollIndicators(.hidden).coveredClock(look.bg) }
                 else { content.padding(.top, 4).padding(.bottom, 12) }
             }.padding(.horizontal, 16).frame(width: g.size.width, height: g.size.height)
         }.foregroundStyle(look.text).background(look.bg)

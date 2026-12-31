@@ -35,6 +35,7 @@ struct SettingsScreen: View {
                     Text("Films only leave Blink if you share them or save them to Photos.")
                     Text("To check for yourself, open Settings, then Privacy & Security, then App Privacy Report. Blink shouldn't be listed under network activity.")
                 }.font(.subheadline).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(look.card, in: RoundedRectangle(cornerRadius: 20))
+                Text("Town names come from GeoNames (geonames.org), under CC BY 4.0. They're kept inside the app, so nothing is looked up online.").font(.footnote).foregroundStyle(look.soft)
                 Text("Blink \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))").font(.footnote).foregroundStyle(look.soft)
             }.padding(16)
         }.foregroundStyle(look.text).background(look.bg).coveredClock(look.bg).defaultScrollAnchor(Trial.value("end") == nil ? .top : .bottom)

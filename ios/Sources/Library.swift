@@ -1,4 +1,6 @@
 import AVFoundation
+import CoreImage
+import CoreLocation
 import Photos
 import UIKit
 
@@ -16,12 +18,14 @@ enum Library {
         all.enumerateObjects { a, _, _ in
             guard let date = a.creationDate, a.mediaType == .image || a.mediaType == .video else { return }
             let kind: Kind = a.mediaType == .video ? .video : a.mediaSubtypes.contains(.photoLive) ? .live : .photo
-            out[Day(date, calendar), default: []].append(Item(id: a.localIdentifier, kind: kind, date: date, seconds: a.duration, favourite: a.isFavorite, screenshot: a.mediaSubtypes.contains(.photoScreenshot), hasPlace: a.location != nil))
+            out[Day(date, calendar), default: []].append(Item(id: a.localIdentifier, kind: kind, date: date, seconds: a.duration, favourite: a.isFavorite, screenshot: a.mediaSubtypes.contains(.photoScreenshot), lat: a.location?.coordinate.latitude, lon: a.location?.coordinate.longitude))
         }
         return out.mapValues { $0.sorted { $0.date < $1.date } }
     }
 
     static func asset(_ id: String) -> PHAsset? { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
+    /// How big a clip is, the right way up.
+    static func shape(_ id: String) -> CGSize { asset(id).map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) } ?? .zero }
     static func filename(_ a: PHAsset) -> String { PHAssetResource.assetResources(for: a).first?.originalFilename ?? "" }
 
     /// A photo, or the picture Photos shows for a video.
@@ -129,5 +133,35 @@ actor Pictures {
         if let i = kept.object(forKey: k as NSString) { return i }
         guard let film = try? await Library.film(p.id, p.kind), !Task.isCancelled, let i = await Library.frame(film, at: p.start + 0.05, side: side) else { return nil }
         keep(i, k); return i
+    }
+}
+
+/// Makes pictures lighter or darker, the way opening up a camera does.
+enum Exposure {
+    /// How far the brightness slider reaches, in camera stops.
+    static let reach = 1.6
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+    static func apply(_ i: CIImage, _ light: Double) -> CIImage { abs(light) < 0.01 ? i : i.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: light * reach]) }
+    static func picture(_ i: UIImage, _ light: Double) async -> UIImage {
+        guard abs(light) >= 0.01, let c = i.upright.cgImage else { return i }
+        return await Task.detached(priority: .userInitiated) {
+            let x = CIImage(cgImage: c); return context.createCGImage(apply(x, light), from: x.extent).map { UIImage(cgImage: $0) } ?? i
+        }.value
+    }
+    /// A value that can change while a clip is playing.
+    final class Dial: @unchecked Sendable { private let lock = NSLock(); private var x = 0.0; var light: Double { get { lock.withLock { x } } set { lock.withLock { x = newValue } } } }
+    /// Playing a clip through this shows it at whatever the dial says at that moment.
+    static func composition(_ film: AVAsset, _ dial: Dial) async -> AVVideoComposition? {
+        try? await AVVideoComposition.videoComposition(with: film, applyingCIFiltersWithHandler: { r in r.finish(with: apply(r.sourceImage, dial.light).cropped(to: r.sourceImage.extent), context: nil) })
+    }
+}
+
+/// Names the town a clip was filmed in, from a list inside the app.
+enum Atlas {
+    private static let places: Places? = Bundle.main.url(forResource: "places", withExtension: "bin").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }.flatMap(Places.init)
+    static func name(_ i: Item) -> String? {
+        guard let la = i.lat, let lo = i.lon, let p = places?.nearest(la, lo) else { return nil }
+        if p.country == Locale.current.region?.identifier { return p.name }
+        return p.name + (Locale.current.localizedString(forRegionCode: p.country).map { ", " + $0 } ?? "")
     }
 }

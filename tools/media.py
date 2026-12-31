@@ -49,5 +49,14 @@ on("12-11", "IMG_1003.mov"); on("12-11", "IMG_0010.jpg", "19:00:00", "favourite"
 for h, x in enumerate(["IMG_1001.mov", "IMG_1006.mov", "IMG_0010.jpg", "IMG_1010.mov", "IMG_1015.mov", "IMG_0011.jpg"]): on("12-12", x, f"{10 + h}:00:00")
 for n in range(14, 31): on(f"12-{n}", fill[(n * 5) % len(fill)]); 
 on("12-31", "IMG_0001.mov", "09:30:00"); on("12-31", "IMG_1004.mov", "11:00:00"); on("12-31", "IMG_0010.jpg", "11:40:00"); on("12-31", "IMG_1009.mov", "13:00:00")
+for y, x in [(2025, "IMG_1005.mov"), (2024, "IMG_1012.mov"), (2022, "IMG_1002.mov")]: plan += [f"{y}-12-31T15:00:00Z {x}", f"{y}-06-14T10:00:00Z IMG_1009.mov"]
+def where(l):
+    """Home is Nottingham, with three trips. Saved videos and one photo have no place, as in real life."""
+    d, name = l[:10], l.split()[1]
+    if name.startswith("v12") or d == "2026-12-13": return l
+    trip = [(a, b, p) for a, b, p in [("2026-05-03", "2026-05-07", "51.508,-0.128"), ("2026-08-01", "2026-08-07", "35.777,10.826"), ("2026-12-20", "2026-12-22", "25.2048,55.2708")] if a <= d <= b]
+    return l + " @" + (trip[0][2] if trip else "52.954,-1.150")
+plan = [where(l) for l in plan]
 open(f"{O}/plan.txt", "w").write("\n".join(sorted(plan)) + "\n")
 ff("-f", "lavfi", "-t", 7, "-i", "sine=frequency=880:sample_rate=48000", "-c:a", "aac", "-b:a", "64k", f"{O}/tune.m4a")
+ff("-f", "lavfi", "-i", "aevalsrc='0.7*sin(2*PI*220*t)*exp(-14*mod(t+0.35,0.6))+0.05*sin(2*PI*330*t)':s=44100:d=21", "-c:a", "aac", "-b:a", "64k", f"{O}/beat.m4a")  # 100 beats a minute

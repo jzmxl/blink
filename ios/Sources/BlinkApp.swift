@@ -31,7 +31,7 @@ struct Root: View {
     private var tabs: some View {
         TabView(selection: $app.tab) {
             Group { switch look { case .wall: WallScreen(reel: app.reel); case .strip: StripScreen(reel: app.reel); case .tear: TearScreen(reel: app.reel) } }
-                .overlay { if app.segments.isEmpty && app.progress == nil { Empty() } }
+                .overlay { if app.filled.isEmpty && app.progress == nil { Empty() } }
                 .tabItem { Label("Days", systemImage: "square.grid.3x3.fill") }.tag(0)
             FilmsScreen().tabItem { Label("Films", systemImage: "film") }.tag(1)
             SettingsScreen().tabItem { Label("Settings", systemImage: "gearshape") }.tag(2)

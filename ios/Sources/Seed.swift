@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreLocation
 import ImageIO
 import Photos
 
@@ -13,9 +14,9 @@ enum Seed {
             let p = line.split(separator: " ").map(String.init), when = ISO8601DateFormatter().date(from: p[0])!, file = folder.appendingPathComponent(p[1]), photo = p[1].hasSuffix("jpg")
             do {
                 var pair: (URL, URL)?; if p.count > 2, p[2].hasSuffix("mov") { pair = try await live(file, folder.appendingPathComponent(p[2])) }
-                let both = pair
+                let both = pair, at = p.last { $0.hasPrefix("@") }.map { $0.dropFirst().split(separator: ",").compactMap { Double($0) } }, spot = at.map { CLLocation(latitude: $0[0], longitude: $0[1]) }
                 try await PHPhotoLibrary.shared().performChanges {
-                    let r = PHAssetCreationRequest.forAsset(), o = PHAssetResourceCreationOptions(); r.creationDate = when; r.isFavorite = p.last == "favourite"; o.originalFilename = p[1]
+                    let r = PHAssetCreationRequest.forAsset(), o = PHAssetResourceCreationOptions(); r.creationDate = when; r.isFavorite = p.contains("favourite"); r.location = spot; o.originalFilename = p[1]
                     if let both { r.addResource(with: .photo, fileURL: both.0, options: nil); r.addResource(with: .pairedVideo, fileURL: both.1, options: nil) } else { r.addResource(with: photo ? .photo : .video, fileURL: file, options: o) }
                 }
             } catch { log.append("\(line): \(error)") }
