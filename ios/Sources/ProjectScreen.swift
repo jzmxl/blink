@@ -99,7 +99,7 @@ struct Packing: View {
 // MARK: Sending and receiving
 
 /// A file somebody sent, or one kept as a backup, before it's added.
-struct Arrival: Identifiable { enum What { case project(URL), backup(Backup) }; let id = UUID(), what: What, title: String, about: String }
+struct Arrival: Identifiable { enum What { case project(URL), backup(Backup) }; let id = UUID(); let what: What, title: String, about: String }
 
 extension AppModel {
     func start(_ name: String) { let p = Project(name: String((name.trimmingCharacters(in: .whitespaces).isEmpty ? "Project" : name).prefix(80))); add(p); project = p.id; adding = .project(p.id) }
