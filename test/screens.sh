@@ -4,8 +4,16 @@ ID=$1; APP=$2; O=$3; A=uk.co.jzmxl.blink; M="$PWD/test/media"; mkdir -p "$O"
 xcrun simctl install "$ID" "$APP"; xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 show() { xcrun simctl launch --terminate-running-process "$ID" $A -year 2026 "$@" > /dev/null; }
 shot() { xcrun simctl io "$ID" screenshot "$O/$1.png" 2> /dev/null; }
-show; sleep 12; shot 00welcome; xcrun simctl privacy "$ID" grant photos $A
-D=$(xcrun simctl get_app_container "$ID" $A data)
+show; sleep 12; shot 00welcome; xcrun simctl terminate "$ID" $A
+# Newer simulators don't always listen to the usual command for allowing photos, so check it worked and try other ways if not.
+D=$(xcrun simctl get_app_container "$ID" $A data); T=~/Library/Developer/CoreSimulator/Devices/$ID/data/Library/TCC/TCC.db
+allowed() { rm -f "$D/Documents/access.txt"; show; for i in 1 2 3 4 5 6 7 8; do sleep 2; [ -f "$D/Documents/access.txt" ] && break; done; echo "$1: $(cat "$D/Documents/access.txt" 2>&1)" | tee -a "$O/access.txt"; grep -q all "$D/Documents/access.txt"; }
+xcrun simctl privacy "$ID" grant photos $A; allowed "usual way" || {
+  sqlite3 "$T" ".schema access" "select * from access" >> "$O/access.txt" 2>&1
+  xcrun simctl shutdown "$ID"; sqlite3 "$T" "delete from access where client='$A' and service like 'kTCCServicePhotos%'; insert into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags) values ('kTCCServicePhotos','$A',0,2,2,2,'UNUSED',0),('kTCCServicePhotosAdd','$A',0,2,2,2,'UNUSED',0);" >> "$O/access.txt" 2>&1
+  xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null; allowed "in the settings file"; } || {
+  brew tap wix/brew > /dev/null 2>&1; brew install applesimutils > /dev/null 2>&1; applesimutils --byId "$ID" --bundle $A --setPermissions "photos=YES" >> "$O/access.txt" 2>&1; allowed "with applesimutils"; } || { shot 01stuck; echo "photos weren't allowed"; cat "$O/access.txt"; exit 1; }
+xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 show -seed "$M"; for i in $(seq 60); do sleep 3; [ -f "$D/Documents/seeded.txt" ] && break; done; cp "$D/Documents/seeded.txt" "$O/" || echo "never seeded"
 show -look wall; sleep 6; shot 01looking; S=$(date +%s)
 for i in $(seq 120); do sleep 5; n=$(python3 -c "import json,sys;print(len(json.load(open(sys.argv[1]))['found']))" "$D/Library/Application Support/Blink/diary.json" 2> /dev/null || echo 0); [ "$n" -ge 165 ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; echo "nothing was measured"; exit 1; }; done

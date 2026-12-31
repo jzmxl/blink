@@ -6,6 +6,7 @@ import Photos
 enum Seed {
     @MainActor static func run(_ app: AppModel) async {
         #if targetEnvironment(simulator)
+        try? "\(app.access)".write(to: URL.documentsDirectory.appendingPathComponent("access.txt"), atomically: true, encoding: .utf8)
         guard let folder = Trial.value("seed").map({ URL(fileURLWithPath: $0) }), let plan = try? String(contentsOf: folder.appendingPathComponent("plan.txt"), encoding: .utf8) else { return }
         var log: [String] = []
         for line in plan.split(separator: "\n") {
