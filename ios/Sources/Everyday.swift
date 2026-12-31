@@ -88,9 +88,11 @@ extension AppModel {
     /// Gives the widget its pictures for the next week, so it changes each day without Blink being opened.
     func glance() {
         guard Glance.folder != nil else { return }
-        Task(priority: .utility) {
+        glancing?.cancel()
+        glancing = Task(priority: .utility) {
             var out: [Glance.Page] = []; let today = Day(Date())
             for n in 0..<8 {
+                if Task.isCancelled { return }
                 let d = today.moved(n); guard let then = anniversaries(d).first(where: { $0.year < d.year }), let c = cuts(then).first, let i = await Pictures.shared.opening(c.pick, 700) else { continue }
                 let lit = await Exposure.picture(i, c.light), size = CGSize(width: 680, height: 680), r = Rules.framed(lit.size.width, lit.size.height, into: 680, 680, { var x = c; x.turn = 0; x.flip = false; return x }()), f = UIGraphicsImageRendererFormat(); f.scale = 1
                 let j = UIGraphicsImageRenderer(size: size, format: f).jpegData(withCompressionQuality: 0.75) { _ in lit.draw(in: CGRect(x: r.x, y: r.y, width: r.w, height: r.h)) }

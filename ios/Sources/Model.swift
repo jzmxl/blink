@@ -30,7 +30,7 @@ enum Spot: Hashable { case day(Day), project(String) }
     /// A project that's ready to send, and how far along the next one is.
     @Published var sending: Films.Film?
     @Published var packing: Double?
-    var packJob: Task<Void, Never>?
+    var packJob: Task<Void, Never>?, glancing: Task<Void, Never>?
     /// Somewhere to put clips, while they're being chosen.
     @Published var adding: Spot?
     @Published var tab = 0
@@ -125,6 +125,7 @@ enum Spot: Hashable { case day(Day), project(String) }
     }
     /// Finishes looking at these days, so a film is made from the best second of each.
     func finish(_ d: [Day]) async {
+        guard !stale(d).isEmpty else { return }
         // Something else may ask for other days meanwhile, so keep going until these are done.
         for _ in 0..<20 where !Task.isCancelled {
             let wanted = stale(d); if wanted.isEmpty { break }
