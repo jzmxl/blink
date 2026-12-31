@@ -39,7 +39,11 @@ struct Item: Hashable {
 struct Sample { var at: Double, sharp: Double, light: Double, change: Double, faces = 0.0, beauty = 0.0 }
 
 /// A second somebody could keep: which clip, and where it starts.
-struct Pick: Codable, Hashable { var id: String, kind: Kind, start: Double, seconds: Double, score = 0.0 }
+struct Pick: Codable, Hashable {
+    var id: String, kind: Kind, start: Double, seconds: Double, score = 0.0
+    /// Where the clearest face is, across and down from the top left, from 0 to 1.
+    var focus: [Double]?
+}
 
 /// What the person decided about a day.
 struct Choice: Codable, Equatable {
@@ -117,6 +121,13 @@ enum Rules {
             if v > best.score + 1e-9 { best = (start, v) }
         }
         return best
+    }
+
+    /// Where a picture goes to fill a space, measured from the top left. Keeps the face in view, or leans towards the top of an upright picture, because that's where people are.
+    static func filled(_ w: Double, _ h: Double, into W: Double, _ H: Double, focus: [Double]?) -> (x: Double, y: Double, w: Double, h: Double) {
+        guard w > 0, h > 0, W > 0, H > 0 else { return (0, 0, W, H) }
+        let k = max(W / w, H / h), sw = w * k, sh = h * k, f = focus?.count == 2 ? focus! : [0.5, h > w ? 0.42 : 0.5]
+        return (min(0, max(W - sw, W / 2 - f[0] * sw)), min(0, max(H - sh, H * (focus == nil ? 0.5 : 0.44) - f[1] * sh)), sw, sh)
     }
 
     /// Puts the clips of one day in order.

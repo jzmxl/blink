@@ -4,7 +4,7 @@ import Vision
 
 /// Looks closely at a day's clips and finds the best second in each. All of it runs on this iPhone.
 enum Measure {
-    struct Look { var sample: Sample, small: [Float], colours: [UInt8], paperwork: Bool }
+    struct Look { var sample: Sample, small: [Float], colours: [UInt8], paperwork: Bool, focus: [Double]? }
 
     static func day(_ items: [Item], savedToo: Bool) async -> DayFound {
         var out = DayFound(picks: [], tone: nil, mark: Rules.mark(items, savedToo: savedToo)), tones: [String: [Double]] = [:], videos = 0
@@ -20,7 +20,7 @@ enum Measure {
                 // Receipts, documents and the like.
                 if l.paperwork && !i.favourite { out.skipped += 1; continue }
                 tones[i.id] = Rules.tone(l.colours)
-                out.picks.append(Pick(id: i.id, kind: .photo, start: 0, seconds: 0, score: Rules.worth(i, Rules.quality(l.sample, sharpest: l.sample.sharp))))
+                out.picks.append(Pick(id: i.id, kind: .photo, start: 0, seconds: 0, score: Rules.worth(i, Rules.quality(l.sample, sharpest: l.sample.sharp)), focus: l.focus))
                 continue
             }
             do {
@@ -29,7 +29,7 @@ enum Measure {
                 if i.kind == .video { videos += 1 } else { Library.forget(i.id) }
                 guard let r else { out.skipped += 1; continue }
                 tones[i.id] = Rules.tone(r.colours)
-                out.picks.append(Pick(id: i.id, kind: i.kind, start: r.start, seconds: seconds, score: Rules.worth(i, r.score)))
+                out.picks.append(Pick(id: i.id, kind: i.kind, start: r.start, seconds: seconds, score: Rules.worth(i, r.score), focus: r.focus))
             } catch Library.Missing.inCloud { out.inCloud += 1 } catch { out.skipped += 1 }
         }
         out.picks.sort { $0.score > $1.score }
@@ -38,7 +38,7 @@ enum Measure {
     }
 
     /// Short clips are read all the way through. Long ones get a skim first, then a proper look at the two best places.
-    private static func second(_ film: AVAsset, _ seconds: Double) async -> (start: Double, score: Double, colours: [UInt8])? {
+    private static func second(_ film: AVAsset, _ seconds: Double) async -> (start: Double, score: Double, colours: [UInt8], focus: [Double]?)? {
         var looks: [Look]
         if seconds <= 9 { looks = await read(film, Array(stride(from: 0, through: max(0, seconds - 0.05), by: 0.5)), run: true) }
         else {
@@ -51,7 +51,8 @@ enum Measure {
         guard !looks.isEmpty else { return nil }
         let b = Rules.bestSecond(looks.map(\.sample).sorted { $0.at < $1.at }, seconds: seconds)
         let c = looks.min { abs($0.sample.at - b.start) < abs($1.sample.at - b.start) }!
-        return (b.start, b.score, c.colours)
+        let faces = looks.filter { $0.focus != nil && $0.sample.at >= b.start - 0.3 && $0.sample.at <= b.start + Rules.second + 0.3 }
+        return (b.start, b.score, c.colours, faces.max { $0.sample.faces < $1.sample.faces }?.focus)
     }
 
     private static func read(_ film: AVAsset, _ times: [Double], run: Bool) async -> [Look] {
@@ -83,7 +84,7 @@ enum Measure {
         let change = before.map { b in zip(b, small).reduce(0.0) { $0 + Double(abs($1.0 - $1.1)) } / Double(small.count) } ?? 0.06
         var s = Sample(at: t, sharp: min(1, (edges / n).squareRoot() / 0.16), light: light / n, change: min(1, change * 2))
         let seen = await Eyes.see(image); s.faces = seen.faces; s.beauty = seen.beauty
-        return Look(sample: s, small: small, colours: colours(image), paperwork: seen.paperwork)
+        return Look(sample: s, small: small, colours: colours(image), paperwork: seen.paperwork, focus: seen.focus)
     }
     private static func grey(_ i: CGImage, _ w: Int, _ h: Int) -> [Float] {
         var px = [UInt8](repeating: 0, count: w * h)
@@ -105,16 +106,16 @@ enum Measure {
 
 /// Apple's built-in face and picture-quality checks. If one can't run, or never answers, the clip is judged without it.
 private enum Eyes {
-    typealias Seen = (faces: Double, beauty: Double, paperwork: Bool)
+    typealias Seen = (faces: Double, beauty: Double, paperwork: Bool, focus: [Double]?)
     private static let queue = DispatchQueue(label: "blink.eyes", qos: .utility, attributes: .concurrent), lock = NSLock()
     nonisolated(unsafe) private static var silences = 0
 
     static func see(_ image: CGImage) async -> Seen {
-        if lock.withLock({ silences >= 3 }) { return (0, 0, false) }
+        if lock.withLock({ silences >= 3 }) { return (0, 0, false, nil) }
         return await withCheckedContinuation { c in
             let once = Once(c)
             queue.async { if once.answer(look(image)) { lock.withLock { silences = 0 } } }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8) { if once.answer((0, 0, false)) { lock.withLock { silences += 1 }; Trial.note("no answer from Vision") } }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8) { if once.answer((0, 0, false, nil)) { lock.withLock { silences += 1 }; Trial.note("no answer from Vision") } }
         }
     }
     private final class Once: @unchecked Sendable {
@@ -125,11 +126,12 @@ private enum Eyes {
 
     private static func look(_ image: CGImage) -> Seen {
         let run = VNImageRequestHandler(cgImage: image), quality = VNDetectFaceCaptureQualityRequest(), looks = VNCalculateImageAestheticsScoresRequest()
-        var faces = 0.0, beauty = 0.0, paperwork = false
-        if (try? run.perform([quality])) != nil { faces = (quality.results ?? []).map { worth($0.boundingBox, Double($0.faceCaptureQuality ?? 0.5)) }.max() ?? 0 }
-        else { let plain = VNDetectFaceRectanglesRequest(); if (try? run.perform([plain])) != nil { faces = (plain.results ?? []).map { worth($0.boundingBox, 0.5) }.max() ?? 0 } }
+        var found: [VNFaceObservation] = [], beauty = 0.0, paperwork = false
+        if (try? run.perform([quality])) != nil { found = quality.results ?? [] }
+        else { let plain = VNDetectFaceRectanglesRequest(); if (try? run.perform([plain])) != nil { found = plain.results ?? [] } }
+        let best = found.map { (box: $0.boundingBox, worth: worth($0.boundingBox, Double($0.faceCaptureQuality ?? 0.5))) }.max { $0.worth < $1.worth }
         if (try? run.perform([looks])) != nil, let r = looks.results?.first { beauty = max(0, min(1, (Double(r.overallScore) + 0.3) / 1.1)); paperwork = r.isUtility }
-        return (faces, beauty, paperwork)
+        return (best?.worth ?? 0, beauty, paperwork, best.map { [Double($0.box.midX), 1 - Double($0.box.midY)] })
     }
     /// A clear face counts for more than somebody far away in the background.
     private static func worth(_ box: CGRect, _ quality: Double) -> Double { min(1, 0.35 + quality * 0.65) * min(1, Double(box.width * box.height) / 0.02) }

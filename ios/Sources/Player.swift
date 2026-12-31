@@ -8,7 +8,6 @@ import SwiftUI
     let view = UIView()
     private(set) var segments: [Segment] = []
     private var slots: [Slot] = [], job: Task<Void, Never>?
-    var fills = true { didSet { slots.forEach { $0.fills = fills } } }
 
     init() {
         view.clipsToBounds = true; view.isAccessibilityElement = false
@@ -26,7 +25,7 @@ import SwiftUI
         job = Task {
             var shown: Slot?
             for i in index..<list.count {
-                let s = slot(i); s.prepare(list[i], i, fills: fills, sound: sound)
+                let s = slot(i); s.prepare(list[i], i, sound: sound)
                 let ok = await s.ready()
                 if Task.isCancelled { return }
                 guard ok else { continue }
@@ -34,7 +33,7 @@ import SwiftUI
                 index = i; view.bringSubviewToFront(s); s.isHidden = false; s.start(); moved(list[i])
                 if let old = shown, old !== s { old.rest() }
                 shown = s
-                for k in 1...2 where i + k < list.count && slot(i + k) !== s { slot(i + k).prepare(list[i + k], i + k, fills: fills, sound: sound) }
+                for k in 1...2 where i + k < list.count && slot(i + k) !== s { slot(i + k).prepare(list[i + k], i + k, sound: sound) }
                 try? await Task.sleep(until: began + .seconds(Rules.second), clock: .continuous)
                 if Task.isCancelled { return }
             }
@@ -49,29 +48,32 @@ import SwiftUI
     }
 
     private final class Slot: UIView {
-        override class var layerClass: AnyClass { AVPlayerLayer.self }
-        private var film: AVPlayerLayer { layer as! AVPlayerLayer }
-        private let photo = UIImageView(), player = AVPlayer()
-        private var number = -1, load: Task<Bool, Never>?, begin = CMTime.zero, isPhoto = false
-        var fills = true { didSet { film.videoGravity = fills ? .resizeAspectFill : .resizeAspect; photo.contentMode = fills ? .scaleAspectFill : .scaleAspectFit } }
+        private let film = AVPlayerLayer(), photo = UIImageView(), player = AVPlayer()
+        private var number = -1, load: Task<Bool, Never>?, isPhoto = false, shape = CGSize.zero, focus: [Double]?
         override init(frame: CGRect) {
-            super.init(frame: frame); backgroundColor = .black; clipsToBounds = true; film.player = player; player.actionAtItemEnd = .pause; player.automaticallyWaitsToMinimizeStalling = false
-            photo.frame = bounds; photo.autoresizingMask = [.flexibleWidth, .flexibleHeight]; addSubview(photo); fills = true
+            super.init(frame: frame); backgroundColor = .black; clipsToBounds = true
+            film.player = player; film.videoGravity = .resizeAspectFill; layer.addSublayer(film); addSubview(photo)
+            player.actionAtItemEnd = .pause; player.automaticallyWaitsToMinimizeStalling = false
         }
         required init?(coder: NSCoder) { nil }
+        override func layoutSubviews() { place() }
+        private func place() {
+            let r = Rules.filled(shape.width, shape.height, into: bounds.width, bounds.height, focus: focus), box = CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
+            if isPhoto { photo.bounds.size = box.size; photo.center = CGPoint(x: box.midX, y: box.midY) } else { CATransaction.begin(); CATransaction.setDisableActions(true); film.frame = box; CATransaction.commit() }
+        }
 
-        func prepare(_ s: Segment, _ n: Int, fills: Bool, sound: Bool) {
+        func prepare(_ s: Segment, _ n: Int, sound: Bool) {
             guard number != n else { return }
-            empty(); number = n; self.fills = fills; player.isMuted = !sound; isPhoto = s.pick.kind == .photo
+            empty(); number = n; player.isMuted = !sound; isPhoto = s.pick.kind == .photo; focus = s.pick.focus; photo.isHidden = !isPhoto; film.isHidden = isPhoto
             let p = s.pick
             load = Task {
-                if p.kind == .photo { photo.image = await Pictures.shared.still(p.id, 1100); return photo.image != nil }
+                if p.kind == .photo { photo.image = await Pictures.shared.still(p.id, 1100); shape = photo.image?.size ?? .zero; place(); return photo.image != nil }
                 guard let a = try? await Library.film(p.id, p.kind), !Task.isCancelled else { return false }
-                let i = AVPlayerItem(asset: a); begin = CMTime(seconds: p.start, preferredTimescale: 600)
-                i.forwardPlaybackEndTime = CMTime(seconds: p.start + Rules.second + 0.1, preferredTimescale: 600); player.replaceCurrentItem(with: i)
+                let i = AVPlayerItem(asset: a); i.forwardPlaybackEndTime = CMTime(seconds: p.start + Rules.second + 0.1, preferredTimescale: 600); player.replaceCurrentItem(with: i)
                 for _ in 0..<150 where i.status == .unknown { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return false } }
                 guard i.status == .readyToPlay else { return false }
-                return await player.seek(to: begin, toleranceBefore: .zero, toleranceAfter: .zero)
+                shape = i.presentationSize; place()
+                return await player.seek(to: CMTime(seconds: p.start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }
         }
         func ready() async -> Bool { await load?.value ?? false }
@@ -111,18 +113,24 @@ struct LoopView: UIViewRepresentable {
     static func dismantleUIView(_ v: LoopPlayer, coordinator: ()) { v.close() }
 }
 final class LoopPlayer: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
-    private let player = AVPlayer(); private var id: String?, start = 0.0, watch: Any?, load: Task<Void, Never>?, moving = false, seeking = false
-    override init(frame: CGRect) { super.init(frame: frame); let l = layer as! AVPlayerLayer; l.player = player; l.videoGravity = .resizeAspectFill; player.actionAtItemEnd = .none; clipsToBounds = true }
+    private let player = AVPlayer(), film = AVPlayerLayer(); private var shape = CGSize.zero, focus: [Double]?, id: String?, start = 0.0, watch: Any?, load: Task<Void, Never>?, moving = false, seeking = false
+    override init(frame: CGRect) { super.init(frame: frame); film.player = player; film.videoGravity = .resizeAspectFill; layer.addSublayer(film); player.actionAtItemEnd = .none; clipsToBounds = true }
     required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        let r = Rules.filled(shape.width, shape.height, into: bounds.width, bounds.height, focus: focus)
+        CATransaction.begin(); CATransaction.setDisableActions(true); film.frame = CGRect(x: r.x, y: r.y, width: r.w, height: r.h); CATransaction.commit()
+    }
 
     func show(_ p: Pick, sound: Bool, moving: Bool) {
         player.isMuted = !sound
         if id != p.id {
-            close(); id = p.id; start = p.start; self.moving = moving
+            close(); id = p.id; start = p.start; self.moving = moving; focus = p.focus; film.isHidden = true
             load = Task {
                 guard let a = try? await Library.film(p.id, p.kind), !Task.isCancelled else { return }
-                player.replaceCurrentItem(with: AVPlayerItem(asset: a)); loop()
+                let i = AVPlayerItem(asset: a); player.replaceCurrentItem(with: i); loop()
+                for _ in 0..<150 where i.status == .unknown { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return } }
+                shape = i.presentationSize; film.isHidden = false; setNeedsLayout()
             }
         } else if start != p.start || self.moving != moving { start = p.start; self.moving = moving; if moving { follow() } else { loop() } }
     }

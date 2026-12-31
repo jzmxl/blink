@@ -58,7 +58,7 @@ final class FilmMaker {
                         guard let pool = pixels.pixelBufferPool else { throw Trouble.writing(writer.error) }
                         var made: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
                         guard let b = made else { throw Trouble.writing(writer.error) }
-                        var image = lay(source.frame(k)); if let label { image = label.composited(over: image) }
+                        var image = lay(source.frame(k), s.pick.focus); if let label { image = label.composited(over: image) }
                         drawing.render(image, to: b, bounds: CGRect(origin: .zero, size: size), colorSpace: colour)
                         if !pixels.append(b, withPresentationTime: at) { throw Trouble.writing(writer.error) }
                     }
@@ -87,12 +87,14 @@ final class FilmMaker {
     // MARK: Drawing
 
     /// Fits a picture to the film: either filling it, or whole with a soft copy of itself behind.
-    private func lay(_ picture: CIImage) -> CIImage {
+    private func lay(_ picture: CIImage, _ focus: [Double]?) -> CIImage {
         let box = CGRect(origin: .zero, size: size), i = picture.transformed(by: CGAffineTransform(translationX: -picture.extent.minX, y: -picture.extent.minY)), e = i.extent
         guard e.width > 0, e.height > 0 else { return CIImage(color: .black).cropped(to: box) }
         let big = max(size.width / e.width, size.height / e.height), whole = min(size.width / e.width, size.height / e.height)
         func placed(_ k: CGFloat) -> CIImage { i.transformed(by: CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: (size.width - e.width * k) / 2, y: (size.height - e.height * k) / 2))) }
-        let full = placed(big).cropped(to: box)
+        // Video counts down from the top, Core Image counts up from the bottom.
+        let r = Rules.filled(e.width, e.height, into: size.width, size.height, focus: focus)
+        let full = i.transformed(by: CGAffineTransform(scaleX: big, y: big).concatenating(CGAffineTransform(translationX: r.x, y: size.height - r.y - r.h))).cropped(to: box)
         if options.fill || big / whole < 1.02 { return full }
         let soft = full.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 46]).applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.12]).cropped(to: box)
         return placed(whole).composited(over: soft)

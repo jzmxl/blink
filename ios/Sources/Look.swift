@@ -47,7 +47,11 @@ struct Still: View {
     @State private var image: UIImage?
     @Environment(\.look) private var look
     var body: some View {
-        look.raised.overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }.clipped().accessibilityHidden(true)
+        look.raised.overlay {
+            GeometryReader { g in
+                if let image { let r = Rules.filled(image.size.width, image.size.height, into: g.size.width, g.size.height, focus: pick.focus); Image(uiImage: image).resizable().frame(width: r.w, height: r.h).offset(x: r.x, y: r.y) }
+            }
+        }.clipped().accessibilityHidden(true)
             .task(id: "\(pick.id)|\(Int(pick.start * 10))|\(Int(side))") {
                 // The picture Photos already has comes first, then the frame that was chosen.
                 if let i = await Pictures.shared.still(pick.id, min(side, 500)), !Task.isCancelled { image = i }

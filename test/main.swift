@@ -45,6 +45,12 @@ b = Rules.bestSecond(clip(13) { Sample(at: $0, sharp: $0 > 5.4 ? 0.9 : 0.1, ligh
 check("rough starts are inside the clip", Rules.roughStart(item("v", .video, "2026-03-04T12:00:00Z", 0.5)) == 0 && Rules.roughStart(item("v", .video, "2026-03-04T12:00:00Z", 10)) < 9 && Rules.roughStart(item("l", .live)) == 1)
 check("a good photo doesn't beat an ordinary video", Rules.worth(item("v", .video), 0.9) > Rules.worth(item("p", .photo), 1.5) && Rules.worth(item("p", .photo, fav: true), 1) > Rules.worth(item("v", .video), 1))
 
+// Filling a space
+var r = Rules.filled(720, 1280, into: 400, 340, focus: [0.5, 0.2]); check("a face near the top isn't cut off", r.w == 400 && -r.y <= 0.2 * r.h - 40 + 1e-6 && r.y <= 0, r)
+r = Rules.filled(1920, 1080, into: 1080, 1920, focus: [0.15, 0.5]); check("a face at the side stays in an upright film", -r.x <= 0.15 * r.w && 0.15 * r.w + r.x < 1080 && r.h == 1920, r)
+for f in [nil, [0.0, 0.0], [1.0, 1.0], [0.5, 0.5]] as [[Double]?] { for (w, h) in [(720.0, 1280.0), (1280, 720), (500, 500)] { let q = Rules.filled(w, h, into: 390, 300, focus: f); check("no gaps, \(Int(w))x\(Int(h)) \(f ?? [])", q.x <= 1e-9 && q.y <= 1e-9 && q.x + q.w >= 390 - 1e-9 && q.y + q.h >= 300 - 1e-9, q) } }
+check("a pick without a face still opens", (try? JSONDecoder().decode(Pick.self, from: Data(#"{"id":"a","kind":2,"start":1,"seconds":3,"score":0}"#.utf8)))?.focus == nil)
+
 // The diary
 let d = Day(2026, 3, 4), pv = Pick(id: "v", kind: .video, start: 2, seconds: 8), pl = Pick(id: "l", kind: .live, start: 1, seconds: 3)
 var diary = Diary(); check("works before anything has been measured", diary.pick(d, mixed)?.id == "v")
