@@ -136,7 +136,7 @@ struct FilmsScreen: View {
         if !list.isEmpty {
             Text("Ready to make").font(.title3.weight(.semibold)).padding(.top, 6)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(list) { r in
                         Button { app.reel.stop(); preset = r } label: {
                             VStack(alignment: .leading, spacing: 6) {
@@ -146,7 +146,7 @@ struct FilmsScreen: View {
                         }.buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
                     }
                 }.padding(.horizontal, 16)
-            }.frame(height: 236).padding(.horizontal, -16)
+            }.padding(.horizontal, -16)
         }
     }
     private func asked(_ b: Binding<Films.Film?>) -> Binding<Bool> { Binding { b.wrappedValue != nil } set: { if !$0 { b.wrappedValue = nil } } }

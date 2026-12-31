@@ -132,6 +132,9 @@ fo.uhd = true; check("4K square", fo.pixels == (2160, 2160)); check("HD upright"
 check("dates work whichever way round they're chosen", FilmRange.dates(Day(2026, 3, 4), Day(2025, 12, 30)).has(Day(2026, 1, 1)) && !FilmRange.dates(Day(2025, 12, 30), Day(2026, 3, 4)).has(Day(2026, 3, 5)))
 check("a month is one month of one year", FilmRange.month(2026, 2).has(Day(2026, 2, 28)) && !FilmRange.month(2026, 2).has(Day(2025, 2, 28)))
 
+// Rewind
+check("the same date in other years", Day(2026, 12, 31).again(in: 2019) == [Day(2019, 12, 31)]); check("29 February isn't lost", Day(2026, 2, 28).again(in: 2024) == [Day(2024, 2, 28), Day(2024, 2, 29)] && Day(2024, 2, 28).again(in: 2020) == [Day(2020, 2, 28)] && Day(2024, 2, 29).again(in: 2023).isEmpty && Day(2024, 2, 29).again(in: 2020) == [Day(2020, 2, 29)])
+
 // Trips
 check("days are counted properly", Day(1970, 1, 1).number == 0 && Day(2026, 3, 1).number - Day(2026, 2, 28).number == 1 && Day(2024, 3, 1).number - Day(2024, 2, 28).number == 2 && Day(2027, 1, 1).number - Day(2026, 1, 1).number == 365)
 let nott = (lat: 52.954, lon: -1.15), dub = (lat: 25.2, lon: 55.27), lond = (lat: 51.5, lon: -0.12), derb = (lat: 52.92, lon: -1.47)

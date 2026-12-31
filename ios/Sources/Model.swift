@@ -167,9 +167,9 @@ enum Spot: Hashable { case day(Day), project(String) }
     private func entries(_ p: String) -> [Project.Entry] { (named(p)?.entries ?? []).filter { alive.contains($0.cut.pick.id) } }
     func named(_ p: String) -> Project? { diary.projects.first { $0.id == p } }
     func change(_ p: String, _ edit: (inout Project) -> Void) { guard let n = diary.projects.firstIndex(where: { $0.id == p }) else { return }; edit(&diary.projects[n]); save() }
-    func add(_ p: Project) { diary.projects.append(p); ownClips(); save() }
+    func add(_ p: Project) { diary.projects.append(p); ownClips(); write() }
     func remove(_ p: String) {
-        project = nil; diary.projects.removeAll { $0.id == p }; save()
+        project = nil; diary.projects.removeAll { $0.id == p }; write()
         // Clips that came with it and aren't used anywhere else go too. The camera roll is never touched.
         let used = Set(diary.projects.flatMap(\.entries).compactMap { Library.own($0.cut.pick.id)?.lastPathComponent })
         for u in (try? FileManager.default.contentsOfDirectory(at: Store.clips, includingPropertiesForKeys: nil)) ?? [] where !used.contains(u.lastPathComponent) { try? FileManager.default.removeItem(at: u) }
@@ -177,7 +177,7 @@ enum Spot: Hashable { case day(Day), project(String) }
     var backup: Backup { diary.backup(known) }
     /// Adds a backup to what's here, and says what happened.
     func restore(_ b: Backup) -> String {
-        let x = diary.add(b, known); ownClips(); refresh(); save()
+        let x = diary.add(b, known); ownClips(); refresh(); write()
         if x.days + x.projects == 0 { return "Everything in that backup is already here." }
         return "Added \(count(x.days, "day")) and \(count(x.projects, "project"))." + (x.lost > 0 ? " \(count(x.lost, "clip isn't", "clips aren't")) on this iPhone, so Blink's own picks are used until they are." : "")
     }
@@ -258,7 +258,7 @@ enum Spot: Hashable { case day(Day), project(String) }
         case .year(let y): return String(y)
         case .month(let y, let m): return "\(Day(y, m, 1).monthName) \(y)"
         case .dates(let a, let b):
-            if let t = trips.first(where: { $0.first == min(a, b) && $0.last == max(a, b) }) { return tripName(t) + " " + String(t.first.year) }
+            if let t = trips.first(where: { $0.first == min(a, b) && $0.last == max(a, b) }) { return (tripName(t).components(separatedBy: ", ").first ?? "Trip") + " " + String(t.first.year) }
             return a == b ? a.short : "\(min(a, b).short) to \(max(a, b).short)"
         case .best(let y): return "\(y) in a minute"
         case .project(let p): return (named(p)?.name ?? "Project").components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: " ")

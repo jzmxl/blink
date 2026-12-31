@@ -25,19 +25,22 @@ enum Library {
 
     /// Where a clip is, if it came with a project instead of being in the camera roll.
     static func own(_ id: String) -> URL? { id.hasPrefix(Parcel.own) ? Store.clips.appendingPathComponent(URL(fileURLWithPath: String(id.dropFirst(Parcel.own.count))).lastPathComponent) : nil }
-    private static func still(own u: URL, side: CGFloat) -> UIImage? {
-        if u.pathExtension == "jpg" { return UIImage(contentsOfFile: u.path)?.shrunk(to: side) }
-        let g = AVAssetImageGenerator(asset: AVURLAsset(url: u)); g.appliesPreferredTrackTransform = true; g.maximumSize = CGSize(width: side, height: side)
-        return (try? g.copyCGImage(at: CMTime(value: 1, timescale: 5), actualTime: nil)).map { UIImage(cgImage: $0) }
-    }
+    private static let opening = DispatchQueue(label: "blink.own", qos: .userInitiated)
     static func asset(_ id: String) -> PHAsset? { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
-    /// How big a clip is, the right way up.
-    static func shape(_ id: String) -> CGSize { if let u = own(id) { return (still(own: u, side: 4_000)?.size) ?? .zero }; return asset(id).map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) } ?? .zero }
+    /// How big a clip is, the right way up. For clips that came with a project, the picture on screen has the right proportions.
+    static func shape(_ p: Pick) -> CGSize {
+        if own(p.id) != nil { return Pictures.shared.ready(p, p.kind == .photo ? 1100 : 700)?.size ?? .zero }
+        return asset(p.id).map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) } ?? .zero
+    }
     static func filename(_ a: PHAsset) -> String { PHAssetResource.assetResources(for: a).first?.originalFilename ?? "" }
 
     /// A photo, or the picture Photos shows for a video.
     static func still(_ id: String, side: CGFloat, fill: Bool = false) async -> UIImage? {
-        if let u = own(id) { return await Task.detached(priority: .userInitiated) { still(own: u, side: side) }.value }
+        if let u = own(id) {
+            // Swift's background workers must never be made to wait. There are only a few, and saving needs them too.
+            if u.pathExtension == "jpg" { return await within(20, on: opening) { UIImage(contentsOfFile: u.path)?.shrunk(to: side) } ?? nil }
+            return await frame(AVURLAsset(url: u), at: 0.2, side: side)
+        }
         guard let a = asset(id) else { return nil }
         if let i = await request(a, side, fill, .highQualityFormat) { return i }
         // The full picture may be in iCloud. The smaller copy kept on the phone will do if it's big enough.

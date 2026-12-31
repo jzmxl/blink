@@ -67,7 +67,7 @@ extension Day {
 }
 extension AppModel {
     /// The same date in every year that has something on it, newest first.
-    func anniversaries(_ d: Day) -> [Day] { years.map { Day($0, d.month, d.day) }.filter { $0.day <= Day.length(ofMonth: $0.month, $0.year) && !cuts($0).isEmpty } }
+    func anniversaries(_ d: Day) -> [Day] { years.flatMap(d.again).filter { !cuts($0).isEmpty } }
 }
 
 /// Clips one after another, on the whole screen.

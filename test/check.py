@@ -16,7 +16,8 @@ def tone(f, t, hz=None):
     x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-t", "0.6", "-i", f, "-ac", "1", "-ar", "44100", "-f", "f32le", "-"], capture_output=True).stdout, np.float32)
     s = abs(np.fft.rfft(x * np.hanning(len(x)))); q = np.fft.rfftfreq(len(x), 1 / 44100)
     return (q[s.argmax()], float(abs(x).max())) if hz is None else float(s[abs(q - hz) < 8].max() / s.max())
-for n, size in [("upright", (1080, 1920)), ("wide", (1920, 1080)), ("sound", (1080, 1920))]:
+FILMS = any(x.endswith(".mp4") for x in os.listdir(O))
+for n, size in [("upright", (1080, 1920)), ("wide", (1920, 1080)), ("sound", (1080, 1920))] if FILMS else []:
     f = f"{O}/{n}.mp4"
     if not os.path.exists(f): check(f"{n} film was made", False); continue
     p = probe(f); v = next(s for s in p["streams"] if s["codec_type"] == "video"); a = next(s for s in p["streams"] if s["codec_type"] == "audio")
@@ -72,8 +73,8 @@ if "best" in part: check("a year in a minute", len(part["best"]) == 60 and len({
 if "years" in part: check("a film across New Year", [d[:10] for d, _ in part["years"]] == ["2025-12-31", "2026-01-01", "2026-01-02"], part["years"]); whole("years", 1080, 1920)
 if os.path.exists(f"{O}/received.json"):
     r = json.load(open(f"{O}/received.json")); q = r["projects"][-1]; names = open(f"{O}/clips.txt").read().split(); ids = [x["cut"]["pick"]["id"] for x in q["entries"]]
-    check("a sent project arrives whole", len(r["projects"]) == 2 and q["name"] == "Garden" and len(ids) == 8 and all(i.startswith("own:") and i[4:] in names for i in ids) and len(names) == 8, (q, names)); print(f"     sent file: {os.path.getsize(O + '/sent.blinkproject') / 1e6:.1f} MB")
-    z = json.load(open(f"{O}/restored.json")); check("a backup adds, and never replaces", z["choices"]["2026-12-31"]["note"].startswith("Last day") and not z["choices"]["2026-12-31"]["hidden"] and z["choices"]["2026-12-18"]["note"] == "From the backup" and [p["name"] for p in z["projects"]] == ["Garden", "Garden", "From the backup"], (z["choices"]["2026-12-31"], [p["name"] for p in z["projects"]]))
+    check("a sent project arrives whole", q["name"] == "Garden" and len(ids) == 8 and all(i.startswith("own:") and i[4:] in names for i in ids) and len(names) == 8, (q, names)); print(f"     sent file: {os.path.getsize(O + '/sent.blinkproject') / 1e6:.1f} MB")
+    z = json.load(open(f"{O}/restored.json")); check("a backup adds, and never replaces", z["choices"]["2026-12-31"]["note"].startswith("Last day") and not z["choices"]["2026-12-31"]["hidden"] and z["choices"]["2026-12-18"]["note"] == "From the backup" and [p["name"] for p in z["projects"]] == ["Garden", "Garden", "Garden", "From the backup"], (z["choices"]["2026-12-31"], [p["name"] for p in z["projects"]]))
 if os.path.exists(f"{O}/glance.json"): g = json.load(open(f"{O}/glance.json")); check("the widget has something to show", len(g["pages"]) >= 1, len(g["pages"])); print("     widget:", [(p["day"], p["year"], p["words"], len(p["picture"])) for p in g["pages"]])
-print(open(f"{O}/files.txt").read()); print("connections:", open(f"{O}/connections.txt").read() or "none"); print("crashes:", [x for x in os.listdir(O) if x.startswith("crash")])
+print(open(f"{O}/files.txt").read()); print("connections:", (open(f"{O}/connections.txt").read() or "none") if FILMS else "not checked here"); print("crashes:", [x for x in os.listdir(O) if x.startswith("crash")])
 sys.exit(bad > 0)

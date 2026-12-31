@@ -20,6 +20,11 @@ struct Day: Hashable, Comparable, Codable, Identifiable {
     }
     static func < (a: Day, b: Day) -> Bool { (a.year, a.month, a.day) < (b.year, b.month, b.day) }
 
+    /// The same date in another year. Outside leap years, 28 February stands in for the 29th too, so those days aren't lost.
+    func again(in y: Int) -> [Day] {
+        if month == 2 && day == 29 { return Day.isLeap(y) ? [Day(y, 2, 29)] : [] }
+        return [Day(y, month, day)] + (month == 2 && day == 28 && !Day.isLeap(year) && Day.isLeap(y) ? [Day(y, 2, 29)] : [])
+    }
     static func isLeap(_ y: Int) -> Bool { (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
     static func length(ofMonth m: Int, _ y: Int) -> Int { m == 2 ? (isLeap(y) ? 29 : 28) : [4, 6, 9, 11].contains(m) ? 30 : 31 }
     static func all(in year: Int) -> [Day] { (1...12).flatMap { m in (1...length(ofMonth: m, year)).map { Day(year, m, $0) } } }

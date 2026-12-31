@@ -109,7 +109,7 @@ struct DayEditor: View {
     private var pinch: some Gesture {
         MagnifyGesture().onChanged { v in guard let g = hold() else { return }; put { $0.zoom = min(4, max(1, g.cut.zoom * Double(v.magnification))) } }.onEnded { _ in grip = nil; commit() }
     }
-    private func hold() -> (cut: Cut, shape: CGSize)? { if grip == nil, cuts.indices.contains(n) { let c = draft ?? cuts[n]; grip = (c, Library.shape(c.pick.id)) }; return grip }
+    private func hold() -> (cut: Cut, shape: CGSize)? { if grip == nil, cuts.indices.contains(n) { let c = draft ?? cuts[n]; let s = Library.shape(c.pick); if s.width > 0 { grip = (c, s) } }; return grip }
 
     // MARK: Tools
 
