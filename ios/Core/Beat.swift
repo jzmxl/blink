@@ -43,18 +43,5 @@ enum Beat {
     }
 
     /// Moves the end of each clip to the nearest beat, with at least one beat each. The beats start again whenever the song does.
-    static func ends(_ lengths: [Double], beats: [Double], music: Double) -> [Double] {
-        guard beats.count > 1, music > 0 else { var t = 0.0; return lengths.map { t += $0; return t } }
-        let gap = (beats.last! - beats[0]) / Double(beats.count - 1)
-        func at(_ i: Int) -> Double { Double(i / beats.count) * music + beats[i % beats.count] }
-        var out: [Double] = [], end = 0.0, i = 0, want = 0.0
-        for l in lengths {
-            want = max(end, want) + l
-            // The first beat far enough on from the last cut, then onwards while the next one is closer.
-            while at(i) < end + gap * 0.6 { i += 1 }
-            while abs(at(i + 1) - want) < abs(at(i) - want) { i += 1 }
-            end = at(i); out.append(end)
-        }
-        return out
-    }
+    static func ends(_ lengths: [Double], beats: [Double], music: Double) -> [Double] { var p = Pace(speed: 1, beats: beats, music: music); return lengths.map { p.finish($0) } }
 }

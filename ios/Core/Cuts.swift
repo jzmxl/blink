@@ -15,15 +15,8 @@ struct Cut: Codable, Hashable {
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         pick = try c.decode(Pick.self, forKey: .pick)
-        length = try c.decodeIfPresent(Double.self, forKey: .length) ?? Rules.second
-        zoom = try c.decodeIfPresent(Double.self, forKey: .zoom) ?? 1
-        light = try c.decodeIfPresent(Double.self, forKey: .light) ?? 0
-        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
-        turn = try c.decodeIfPresent(Int.self, forKey: .turn) ?? 0
-        flip = try c.decodeIfPresent(Bool.self, forKey: .flip) ?? false
-        caption = try c.decodeIfPresent(String.self, forKey: .caption) ?? ""
-        star = try c.decodeIfPresent(Bool.self, forKey: .star) ?? false
-        apart = try c.decodeIfPresent(Bool.self, forKey: .apart) ?? false
+        length = c.or(.length, Rules.second); zoom = c.or(.zoom, 1); light = c.or(.light, 0); volume = c.or(.volume, 1); turn = c.or(.turn, 0); flip = c.or(.flip, false)
+        caption = c.or(.caption, ""); star = c.or(.star, false); apart = c.or(.apart, false)
     }
 
     /// How long the clip itself is. Live Photos don't say until they've been opened, but they're about three seconds.
@@ -66,7 +59,7 @@ struct Choice: Codable, Equatable {
 struct DayFound: Codable { var picks: [Pick], tone: [Double]?, inCloud = 0, skipped = 0, mark: String }
 
 /// One clip in a film.
-struct Segment: Hashable, Identifiable { var day: Day, cut: Cut, n = 0; var id: String { "\(day.key)-\(n)" }; var pick: Pick { cut.pick } }
+struct Segment: Hashable, Identifiable { var day: Day, cut: Cut, n = 0, place: String? = nil; var id: String { "\(day.key)-\(n)" }; var pick: Pick { cut.pick } }
 
 /// Everything the app has worked out, and everything the person has chosen.
 struct Diary: Codable {
@@ -108,14 +101,7 @@ struct Diary: Codable {
 enum Timing {
     static let rate = 30.0
 
-    static func frames(_ spans: [Double], speed: Double, beats: [Double] = [], music: Double = 0) -> [Int] {
-        let wanted = spans.map { max(0.1, $0 / max(0.25, speed)) }
-        var ends: [Double] = [], t = 0.0
-        if beats.count > 1, music > 0 { ends = Beat.ends(wanted, beats: beats, music: music) } else { for w in wanted { t += w; ends.append(t) } }
-        // Rounding each end, not each length, stops small errors adding up over a year.
-        var before = 0
-        return ends.map { let e = max(before + 1, Int(($0 * rate).rounded())); defer { before = e }; return e - before }
-    }
+    static func frames(_ spans: [Double], speed: Double, beats: [Double] = [], music: Double = 0) -> [Int] { var p = Pace(speed: speed, beats: beats, music: music); return spans.map { p.next($0) } }
     static func seconds(_ frames: [Int]) -> Int { Int((Double(frames.reduce(0, +)) / rate).rounded()) }
 }
 
@@ -130,14 +116,17 @@ extension Rules {
         var q = flip ? [1 - p[0], p[1]] : p; for _ in 0..<(((turn % 4) + 4) % 4) { q = [q[1], 1 - q[0]] }
         return q
     }
-    /// Where a clip goes to fill a space once it's been turned, flipped and zoomed. `w` and `h` are the picture's own size.
-    static func framed(_ w: Double, _ h: Double, into W: Double, _ H: Double, _ c: Cut) -> (x: Double, y: Double, w: Double, h: Double) {
+    /// Where a clip goes in a space once it's been turned, flipped and zoomed. `w` and `h` are the picture's own size. It fills the space, or fits inside it whole.
+    static func framed(_ w: Double, _ h: Double, into W: Double, _ H: Double, _ c: Cut, fill: Bool = true) -> (x: Double, y: Double, w: Double, h: Double) {
         let sideways = c.turn % 2 != 0, tw = sideways ? h : w, th = sideways ? w : h
         guard tw > 0, th > 0, W > 0, H > 0 else { return (0, 0, W, H) }
-        let k = max(W / tw, H / th) * max(1, c.zoom), sw = tw * k, sh = th * k
+        let k = (fill ? max(W / tw, H / th) : min(W / tw, H / th)) * max(1, c.zoom), sw = tw * k, sh = th * k
         let f = c.pick.focus.flatMap { $0.count == 2 ? turned($0, c.turn, c.flip) : nil } ?? [0.5, th > tw ? 0.42 : 0.5]
-        return (min(0, max(W - sw, W / 2 - f[0] * sw)), min(0, max(H - sh, H * (c.pick.focus == nil ? 0.5 : 0.44) - f[1] * sh)), sw, sh)
+        let x = sw < W ? (W - sw) / 2 : min(0, max(W - sw, W / 2 - f[0] * sw)), y = sh < H ? (H - sh) / 2 : min(0, max(H - sh, H * (c.pick.focus == nil ? 0.5 : 0.44) - f[1] * sh))
+        return (x, y, sw, sh)
     }
+    /// How much a photo grows while it's on screen, so it doesn't sit still among moving clips.
+    static func drift(_ span: Double) -> Double { min(0.14, 0.06 * max(0, span)) }
     /// The focus after a finger has dragged the picture this far, as shown in a space of `W` by `H`.
     static func dragged(_ c: Cut, _ dx: Double, _ dy: Double, _ w: Double, _ h: Double, into W: Double, _ H: Double) -> [Double] {
         let r = framed(w, h, into: W, H, c); guard r.w > 0, r.h > 0 else { return c.pick.focus ?? [0.5, 0.5] }

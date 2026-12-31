@@ -34,7 +34,7 @@ struct Item: Hashable {
     var id: String, kind: Kind, date: Date
     var seconds = 0.0, favourite = false, screenshot = false
     /// Where it was taken, if the phone knew.
-    var lat: Double?, lon: Double?
+    var lat: Double? = nil, lon: Double? = nil
     var hasPlace: Bool { lat != nil }
 }
 

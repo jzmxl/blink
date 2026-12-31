@@ -114,6 +114,22 @@ let pulse = (0..<14).map { 0.25 + 0.5 * Double($0) }, ends = Beat.ends(Array(rep
 check("cuts land on beats, song after song", ends.allSatisfy { e in let r = e.truncatingRemainder(dividingBy: 7); return pulse.contains { abs($0 - r) < 1e-9 } }, ends); check("and stay about a second apart", zip(ends, ends.dropFirst()).allSatisfy { $1 - $0 > 0.45 && $1 - $0 < 1.6 } && abs(ends.last! - 30) < 1.1, ends)
 check("short clips still get a beat each", zip(Beat.ends(Array(repeating: 0.2, count: 20), beats: pulse, music: 7), Beat.ends(Array(repeating: 0.2, count: 20), beats: pulse, music: 7).dropFirst()).allSatisfy { $1 > $0 })
 
+do { // A clip that can't be opened: the ones after it still land on beats.
+    var p = Pace(speed: 1, beats: pulse, music: 7), ok = true, t = 0; for n in 0..<20 where n % 6 != 3 { t += p.next(1); ok = ok && pulse.contains { abs($0 - (Double(t) / 30).truncatingRemainder(dividingBy: 7)) < 0.02 } }
+    check("a missing clip doesn't knock the rest off the beat", ok) }
+
+// Fitting a whole picture in
+do { let c = Cut(pv), q = Rules.framed(1280, 720, into: 1080, 1920, c, fill: false); check("a whole picture sits in the middle", abs(q.w - 1080) < 1e-9 && abs(q.h - 607.5) < 1e-9 && abs(q.y - 656.25) < 1e-9 && q.x == 0, q)
+    var z = c; z.zoom = 2; let r = Rules.framed(1280, 720, into: 1080, 1920, z, fill: false); check("zooming a whole picture keeps it covering the width", r.x <= 0 && r.x + r.w >= 1080 && r.y > 0, r) }
+
+// Film options
+var fo = FilmOptions(); fo.shape = .square; fo.speed = 1.5; fo.filter = .mono; fo.music = "tune.m4a"
+check("film options are kept", (try? JSONDecoder().decode(FilmOptions.self, from: JSONEncoder().encode(fo))) == fo)
+let odd = try? JSONDecoder().decode(FilmOptions.self, from: Data(#"{"shape":"round","speed":900,"fill":false}"#.utf8)); check("options that make no sense go back to normal", odd?.shape == .upright && odd?.speed == 4 && odd?.fill == false && odd?.date == true, odd as Any)
+fo.uhd = true; check("4K square", fo.pixels == (2160, 2160)); check("HD upright", FilmOptions().pixels == (1080, 1920)); check("every size is even", FilmShape.allCases.allSatisfy { s in [true, false].allSatisfy { u in var o = FilmOptions(); o.shape = s; o.uhd = u; return Int(o.pixels.w) % 2 == 0 && Int(o.pixels.h) % 2 == 0 } })
+check("dates work whichever way round they're chosen", FilmRange.dates(Day(2026, 3, 4), Day(2025, 12, 30)).has(Day(2026, 1, 1)) && !FilmRange.dates(Day(2025, 12, 30), Day(2026, 3, 4)).has(Day(2026, 3, 5)))
+check("a month is one month of one year", FilmRange.month(2026, 2).has(Day(2026, 2, 28)) && !FilmRange.month(2026, 2).has(Day(2025, 2, 28)))
+
 // Places
 if CommandLine.arguments.count > 1, let places = Places(try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) {
     for (n, c, a, o) in [("Nottingham", "GB", 52.9540, -1.1500), ("Arnold", "GB", 53.0050, -1.1270), ("London", "GB", 51.5080, -0.1280), ("Dubai", "AE", 25.2048, 55.2708), ("Derby", "GB", 52.9220, -1.4760), ("Manchester", "GB", 53.4800, -2.2430), ("Monastir", "TN", 35.7770, 10.8260), ("Auckland", "NZ", -36.8500, 174.7600), ("New York City", "US", 40.7130, -74.0060)] {
