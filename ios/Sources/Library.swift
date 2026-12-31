@@ -108,10 +108,14 @@ enum Store {
 /// Pictures already made, so moving through the days is smooth.
 actor Pictures {
     static let shared = Pictures()
-    private let kept = NSCache<NSString, UIImage>()
+    nonisolated(unsafe) private let kept = NSCache<NSString, UIImage>()
     init() { kept.totalCostLimit = 120_000_000 }
     private func keep(_ i: UIImage, _ k: String) { kept.setObject(i, forKey: k as NSString, cost: Int(i.size.width * i.scale * i.size.height * i.scale * 4)) }
 
+    /// A picture that's ready this instant, so a page that has only just appeared isn't blank.
+    nonisolated func ready(_ p: Pick, _ side: CGFloat) -> UIImage? {
+        (p.kind == .photo ? nil : kept.object(forKey: "\(p.id)|\(Int(side))|\(Int(p.start * 10))" as NSString)) ?? kept.object(forKey: "\(p.id)|\(Int(side))" as NSString) ?? kept.object(forKey: "\(p.id)|\(Int(min(side, 500)))" as NSString)
+    }
     func still(_ id: String, _ side: CGFloat) async -> UIImage? {
         let k = "\(id)|\(Int(side))"
         if let i = kept.object(forKey: k as NSString) { return i }

@@ -18,7 +18,8 @@ def clip(out, pic, secs, w, h, extra="", hz=330, codec=("-c:v", "libx264", "-crf
 blur = lambda a, b: f",gblur=sigma=14:enable='not(between(t,{a},{b}))'"
 
 clip("IMG_0001.mov", "coffee", 6, 720, 1280, blur(3, 4.5), 440)
-clip("a.mp4", "grass", 3, 1280, 720, "", 300); clip("b.mp4", "face", 3, 1280, 720, "", 500)
+Image.open(f"{T}/face.png").crop((0, 0, 1400, 900)).save(f"{T}/head.png")  # the whole face, for a widescreen clip
+clip("a.mp4", "grass", 3, 1280, 720, "", 300); clip("b.mp4", "head", 3, 1280, 720, "", 500)
 ff("-i", f"{O}/a.mp4", "-i", f"{O}/b.mp4", "-filter_complex", "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1", "-crf", 27, f"{O}/IMG_0002.mov"); os.remove(f"{O}/a.mp4"); os.remove(f"{O}/b.mp4")
 clip("v12044gd0000saved.mp4", "rocket", 5, 540, 960, "", 700)
 clip("IMG_0003.mov", "cat", 0.5, 960, 540, "", 600)

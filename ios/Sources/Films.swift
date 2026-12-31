@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
     @Published private(set) var making: Making?
     @Published var note: String?
     @Published private(set) var newest: URL?
-    private var job: Task<Void, Never>?, left = false, here = true
+    private var job: Task<Void, Never>?, work: Task<[Day], Error>?, left = false, here = true
 
     init() { Task { await look() } }
 
@@ -23,8 +23,8 @@ import UniformTypeIdentifiers
         list = out.sorted { $0.made > $1.made }
     }
 
-    /// iOS stops video work when the app is left, so a film in progress starts again on return.
-    func phase(_ p: ScenePhase) { if p == .background { left = true; here = false } else if p == .active { here = true } }
+    /// iOS stops video work when the app is left, which could leave frozen moments in a film. So it starts again on return.
+    func phase(_ p: ScenePhase) { if p == .background { left = true; here = false; work?.cancel() } else if p == .active { here = true } }
 
     func make(_ name: String, _ segments: [Segment], _ options: FilmOptions) {
         guard making == nil, !segments.isEmpty else { return }
@@ -32,17 +32,19 @@ import UniformTypeIdentifiers
         let half = Store.scratch.appendingPathComponent("film-\(UUID().uuidString).mp4")
         job = Task {
             defer { making = nil; UIApplication.shared.isIdleTimerDisabled = false; try? FileManager.default.removeItem(at: half) }
-            for attempt in 1...6 {
+            for attempt in 1...20 {
                 left = false
                 let work = Task.detached(priority: .userInitiated) { try await FilmMaker(options).make(segments, to: half) { share, day in Task { @MainActor in if self.making != nil { self.making?.share = share; self.making?.day = day } } } }
+                self.work = work
                 do {
                     let missing = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                     let u = place(name); try FileManager.default.moveItem(at: half, to: u); Store.local(u); newest = u
                     if !missing.isEmpty { note = "\(count(missing.count, "day was", "days were")) left out, as the clips are only in iCloud or have been deleted." }
                     await look(); UINotificationFeedbackGenerator().notificationOccurred(.success); return
-                } catch is CancellationError { return } catch {
-                    Trial.note("film failed: \(error)")
-                    guard left, attempt < 6 else { note = error.localizedDescription; return }
+                } catch {
+                    if Task.isCancelled { return }
+                    Trial.note("film stopped, left the app \(left): \(error)")
+                    guard left, attempt < 20 else { note = error.localizedDescription; return }
                     while !here { try? await Task.sleep(for: .milliseconds(300)); if Task.isCancelled { return } }
                     making?.share = 0; making?.again = true
                 }

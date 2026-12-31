@@ -134,7 +134,7 @@ final class FilmMaker: @unchecked Sendable {
         let r = Rules.filled(e.width, e.height, into: size.width, size.height, focus: focus)
         let full = i.transformed(by: CGAffineTransform(scaleX: big, y: big).concatenating(CGAffineTransform(translationX: r.x, y: size.height - r.y - r.h))).cropped(to: box)
         if options.fill || big / whole < 1.02 { return full }
-        let soft = full.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 46]).applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.12]).cropped(to: box)
+        let soft = full.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 46]).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.7]).applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.9]).cropped(to: box)
         return placed(whole).composited(over: soft)
     }
 
@@ -194,9 +194,10 @@ private final class Clip: Source, @unchecked Sendable {
         self.film = film; self.start = start
         let tracks = try await film.loadTracks(withMediaType: .video); guard let track = tracks.first else { throw Library.Missing.gone }
         let hdr = ((try? await track.load(.mediaCharacteristics)) ?? []).contains(.containsHDRVideo)
-        if !(hdr && Self.hdrSticks), let r = try? await Frames(film, tracks, start) {
-            if let first = await within(8, on: queue, { r.next() }) { if let first { reader = r; shown = first.image } } else { Trial.note("a clip got stuck, hdr \(hdr)"); if hdr { Self.hdrSticks = true }; r.stop() }
-        }
+        if !(hdr && Self.hdrSticks) { do {
+            let r = try await Frames(film, tracks, start)
+            if let first = await within(8, on: queue, { r.next() }) { if let first { reader = r; shown = first.image } else { Trial.note("no first frame at \(start): \(r.trouble)") } } else { Trial.note("a clip got stuck, hdr \(hdr)"); if hdr { Self.hdrSticks = true }; r.stop() }
+        } catch { Trial.note("a clip wouldn't open at \(start): \(error)") } }
         guard reader == nil else { return }
         // Slower, but it copes with anything Photos can show: ask for each frame as a picture.
         let g = AVAssetImageGenerator(asset: film); g.appliesPreferredTrackTransform = true; g.maximumSize = CGSize(width: 2200, height: 2200)
@@ -275,6 +276,7 @@ private final class Clip: Source, @unchecked Sendable {
             }
             return nil
         }
+        var trouble: String { reader.error.map { "\($0)" } ?? "no reason given" }
         func stop() { DispatchQueue.global(qos: .utility).async { if self.reader.status == .reading { self.reader.cancelReading() } } }
     }
 }
@@ -318,17 +320,20 @@ enum DateLabel {
     static func draw(_ d: Day, _ look: Look, _ size: CGSize, _ c: CGContext) {
         let k = min(size.width, size.height) / 1080, edge = 64 * k
         func text(_ s: String, _ f: UIFont, _ colour: UIColor) -> NSAttributedString { NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: colour]) }
-        func shade() { c.setShadow(offset: CGSize(width: 0, height: 2 * k), blur: 14 * k, color: UIColor.black.withAlphaComponent(0.55).cgColor) }
+        /// A dark patch behind the words, so they can be read over snow or a white sky.
+        func patch(_ r: CGRect, _ corner: CGFloat, _ colour: UIColor) { colour.setFill(); UIBezierPath(roundedRect: r, cornerRadius: corner).fill() }
         switch look {
         case .wall:
-            let t = text(d.noon.formatted(.dateTime.day().month(.wide)), .systemFont(ofSize: 52 * k, weight: .semibold), .white), s = t.size()
-            shade(); t.draw(at: CGPoint(x: edge, y: size.height - edge - s.height))
+            let t = text(d.noon.formatted(.dateTime.day().month(.wide)), .systemFont(ofSize: 48 * k, weight: .semibold), .white), s = t.size(), h = s.height + 26 * k
+            let r = CGRect(x: edge, y: size.height - edge - h, width: s.width + 60 * k, height: h)
+            patch(r, h / 2, UIColor.black.withAlphaComponent(0.5)); t.draw(at: CGPoint(x: r.minX + 30 * k, y: r.midY - s.height / 2))
         case .strip:
-            let t = text(d.noon.formatted(.dateTime.weekday(.wide)), .systemFont(ofSize: 40 * k, weight: .medium), UIColor(look.accent)), n = text(d.noon.formatted(.dateTime.day().month(.wide)), .systemFont(ofSize: 66 * k, weight: .bold, width: .condensed), .white)
-            shade(); n.draw(at: CGPoint(x: edge, y: size.height - edge - n.size().height)); t.draw(at: CGPoint(x: edge, y: size.height - edge - n.size().height - t.size().height + 4 * k))
+            let t = text(d.noon.formatted(.dateTime.weekday(.wide)), .systemFont(ofSize: 36 * k, weight: .medium), UIColor(look.accent)), n = text(d.noon.formatted(.dateTime.day().month(.wide)), .systemFont(ofSize: 64 * k, weight: .bold, width: .condensed), .white)
+            let a = t.size(), b = n.size(), r = CGRect(x: edge, y: size.height - edge - a.height - b.height - 32 * k, width: max(a.width, b.width) + 52 * k, height: a.height + b.height + 32 * k)
+            patch(r, 22 * k, UIColor(look.bg).withAlphaComponent(0.82)); t.draw(at: CGPoint(x: r.minX + 26 * k, y: r.minY + 16 * k)); n.draw(at: CGPoint(x: r.minX + 26 * k, y: r.minY + 14 * k + a.height))
         case .tear:
             let page = CGRect(x: edge, y: size.height - edge - 190 * k, width: 170 * k, height: 190 * k)
-            c.saveGState(); shade(); UIColor.white.setFill(); let shape = UIBezierPath(roundedRect: page, cornerRadius: 16 * k); shape.fill(); c.restoreGState()
+            c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: 2 * k), blur: 14 * k, color: UIColor.black.withAlphaComponent(0.45).cgColor); UIColor.white.setFill(); let shape = UIBezierPath(roundedRect: page, cornerRadius: 16 * k); shape.fill(); c.restoreGState()
             c.saveGState(); shape.addClip(); UIColor(look.accent).setFill(); c.fill(CGRect(x: page.minX, y: page.minY, width: page.width, height: 52 * k)); c.restoreGState()
             let m = text(d.noon.formatted(.dateTime.month(.abbreviated)), .systemFont(ofSize: 32 * k, weight: .semibold), .white), n = text("\(d.day)", .systemFont(ofSize: 118 * k, weight: .semibold, width: .compressed), UIColor(look.ink(d)))
             m.draw(at: CGPoint(x: page.midX - m.size().width / 2, y: page.minY + 26 * k - m.size().height / 2)); n.draw(at: CGPoint(x: page.midX - n.size().width / 2, y: page.minY + 121 * k - n.size().height / 2))

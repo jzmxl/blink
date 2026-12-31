@@ -44,10 +44,10 @@ struct RoundButton: ButtonStyle {
 
 /// A picture that fills its space, and loads when it's needed.
 struct Still: View {
-    let pick: Pick, side: CGFloat
-    var opening = true
+    let pick: Pick, side: CGFloat, opening: Bool
     @State private var image: UIImage?
     @Environment(\.look) private var look
+    init(pick: Pick, side: CGFloat, opening: Bool = true) { self.pick = pick; self.side = side; self.opening = opening; _image = State(initialValue: Pictures.shared.ready(pick, side)) }
     var body: some View {
         look.raised.overlay {
             GeometryReader { g in
@@ -56,7 +56,7 @@ struct Still: View {
         }.clipped().accessibilityHidden(true)
             .task(id: "\(pick.id)|\(Int(pick.start * 10))|\(Int(side))") {
                 // The picture Photos already has comes first, then the frame that was chosen.
-                if let i = await Pictures.shared.still(pick.id, min(side, 500)), !Task.isCancelled { image = i }
+                if let i = Pictures.shared.ready(pick, side) { image = i } else if let i = await Pictures.shared.still(pick.id, min(side, 500)), !Task.isCancelled { image = i }
                 guard opening else { return }
                 try? await Task.sleep(for: .milliseconds(80)); if Task.isCancelled { return }
                 if let i = await Pictures.shared.opening(pick, side), !Task.isCancelled { image = i }

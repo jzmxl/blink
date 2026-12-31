@@ -32,7 +32,7 @@ xcrun simctl ui "$ID" content_size accessibility-large; for s in films settings 
 fi
 film() { # film <name> <extra arguments>: makes December and waits for it
   local n=$1; shift; rm -f "$D/Library/Application Support/Blink/Films/"*; show -screen make -whole NO "$@"; sleep 6; shot making-$n
-  [ "$n" = upright ] && { lsof -nP -i -a -p "$(pgrep -x Blink | head -1)" > "$O/connections.txt" 2>&1; xcrun simctl launch "$ID" com.apple.Preferences > /dev/null; sleep 8; xcrun simctl launch "$ID" $A > /dev/null; }
+  [ "$n" = upright ] && { lsof -nP -i -a -p "$(pgrep -x Blink | head -1)" > "$O/connections.txt" 2>&1; xcrun simctl launch "$ID" com.apple.Preferences > /dev/null; sleep 8; xcrun simctl launch "$ID" $A > /dev/null; sleep 4; shot making-again; }
   for i in $(seq 75); do sleep 4; ls "$D/Library/Application Support/Blink/Films/"*.mp4 > /dev/null 2>&1 && break; done; sleep 3; shot made-$n; cp "$D/Library/Application Support/Blink/Films/"*.mp4 "$O/$n.mp4" || echo "no $n film"
 }
 if [ "$JOB" = films ]; then film upright -look tear -fill NO -date YES; film wide -look strip -upright NO -fill YES -date YES -music "$M/tune.m4a"; film sound -look wall -fill YES; fi; cp "$D/Documents/notes.txt" "$O/"

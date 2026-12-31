@@ -25,5 +25,6 @@ for n, size in [("upright", (1080, 1920)), ("wide", (1920, 1080)), ("sound", (10
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", f, "-vf", f"select='eq(mod(n,30),15)',scale={'160:-1' if size[0] < size[1] else '300:-1'},tile={'10x3' if size[0] < size[1] else '6x5'}", "-frames:v", "1", f"{O}/film-{n}.png"])
 if os.path.exists(f"{O}/sound.mp4"): hz = tone(f"{O}/sound.mp4", 0.2); check("the first day keeps its own sound (440)", abs(hz[0] - 440) < 5, hz)
 if os.path.exists(f"{O}/wide.mp4"): check("the music is there, and starts again after it ends", tone(f"{O}/wide.mp4", 3.2, 880) > 0.4 and tone(f"{O}/wide.mp4", 15.2, 880) > 0.4, (tone(f"{O}/wide.mp4", 3.2), tone(f"{O}/wide.mp4", 15.2)))
+if os.path.exists(f"{O}/upright.mp4"): notes = open(f"{O}/notes.txt").read(); check("leaving the app starts the film again", "left the app true" in notes)
 print(open(f"{O}/files.txt").read()); print("connections:", open(f"{O}/connections.txt").read() or "none"); print("crashes:", [x for x in os.listdir(O) if x.startswith("crash")])
 sys.exit(bad > 0)
