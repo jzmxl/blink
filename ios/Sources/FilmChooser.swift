@@ -58,8 +58,8 @@ struct FilmChooser: View {
     }
     private func part<V: View>(_ title: String, @ViewBuilder _ inside: () -> V) -> some View { VStack(alignment: .leading, spacing: 12) { Text(title).font(.headline); inside() } }
     private func card<V: View>(@ViewBuilder _ inside: () -> V) -> some View { VStack(spacing: 0) { inside() }.tint(look.accent).padding(.horizontal, 14).background(look.card, in: RoundedRectangle(cornerRadius: 20)) }
-    /// A clip with words on it shows the most, so use one if there is one.
-    private func sample(_ list: [Segment]) -> Segment? { list.first { !$0.cut.caption.isEmpty } ?? (list.isEmpty ? nil : list[list.count / 2]) }
+    /// A clip with words on it shows the most, so use one if there is one. Otherwise the best clip.
+    private func sample(_ list: [Segment]) -> Segment? { list.first { !$0.cut.caption.isEmpty } ?? list.max { $0.pick.score < $1.pick.score } }
     private func length(_ list: [Segment]) -> String { lengthWords(max(1, Timing.seconds(Timing.frames(list.map(\.cut.span), speed: app.film.speed)))) }
 
     // MARK: Days

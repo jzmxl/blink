@@ -2,7 +2,7 @@ import Foundation
 
 enum FilmShape: String, Codable, CaseIterable {
     case upright, wide, square
-    var name: String { switch self { case .upright: "Upright"; case .wide: "Widescreen"; case .square: "Square" } }
+    var name: String { switch self { case .upright: "Upright"; case .wide: "Wide"; case .square: "Square" } }
     /// Width and height as parts of the short side.
     var sides: (w: Double, h: Double) { switch self { case .upright: (1, 16.0 / 9); case .wide: (16.0 / 9, 1); case .square: (1, 1) } }
 }
