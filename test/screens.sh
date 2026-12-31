@@ -4,12 +4,11 @@ ID=$1; APP=$2; O=$3; A=uk.co.jzmxl.blink; M="$PWD/test/media"; mkdir -p "$O"
 xcrun simctl install "$ID" "$APP"; xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 show() { xcrun simctl launch --terminate-running-process "$ID" $A -year 2026 "$@" > /dev/null; }
 shot() { xcrun simctl io "$ID" screenshot "$O/$1.png" 2> /dev/null; }
-xcrun simctl privacy "$ID" reset photos $A; show; sleep 12; shot 00welcome
-xcrun simctl privacy "$ID" grant photos $A; xcrun simctl privacy "$ID" grant photos-add $A
+show; sleep 12; shot 00welcome; xcrun simctl privacy "$ID" grant photos $A
 D=$(xcrun simctl get_app_container "$ID" $A data)
 show -seed "$M"; for i in $(seq 60); do sleep 3; [ -f "$D/Documents/seeded.txt" ] && break; done; cp "$D/Documents/seeded.txt" "$O/" || echo "never seeded"
 show -look wall; sleep 6; shot 01looking; S=$(date +%s)
-for i in $(seq 120); do sleep 5; n=$(python3 -c "import json,sys;print(len(json.load(open(sys.argv[1]))['found']))" "$D/Library/Application Support/Blink/diary.json" 2> /dev/null || echo 0); [ "$n" -ge 165 ] && break; done
+for i in $(seq 120); do sleep 5; n=$(python3 -c "import json,sys;print(len(json.load(open(sys.argv[1]))['found']))" "$D/Library/Application Support/Blink/diary.json" 2> /dev/null || echo 0); [ "$n" -ge 165 ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; echo "nothing was measured"; exit 1; }; done
 echo "measured $n days in $(($(date +%s) - S)) seconds" | tee "$O/measured.txt"; cp "$D/Library/Application Support/Blink/diary.json" "$O/"
 for l in wall strip tear; do
   show -look $l; sleep 7; shot $l-days; show -look $l -day 2026-12-12; sleep 7; shot $l-choices; show -look $l -day 2026-12-03; sleep 5; shot $l-nothing

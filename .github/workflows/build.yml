@@ -32,7 +32,7 @@ jobs:
 
   pictures:
     # Several kinds of Mac, for when one kind is all busy.
-    strategy: { fail-fast: false, matrix: { mac: [macos-26, macos-15, macos-15-intel] } }
+    strategy: { fail-fast: false, matrix: { mac: [macos-26, macos-15-intel] } }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 80
     steps:
