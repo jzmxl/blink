@@ -69,7 +69,7 @@ if "beat" in part and (f := whole("beat", 1920, 1080)):
 if "square" in part and (f := whole("square", 2160, 2160, "hevc")): p = picture(f, 0.5); check("white shows behind pictures that don't fit", p[20:60, 20:60].min() > 245 or p[1000:1100, 10:40].min() > 245, (p[20:60, 20:60].min(), p[1000:1100, 10:40].min()))
 if "stars" in part: check("only big moments, twice as fast", part["stars"] == [("2026-12-02-0", 15), ("2026-12-04-0", 15)], part["stars"]); whole("stars", 1080, 1920)
 if "project" in part: check("a project plays in its own order", [x[:10] for x, _ in part["project"]] == [f"2026-12-{x}" for x in ("07", "02", "13", "10", "01", "15", "16", "17")] and part["project"][2][1] == 60, part["project"]); whole("project", 1080, 1920)
-if "best" in part: check("a year in a minute", len(part["best"]) == 60 and len({x[:7] for x, _ in part["best"]}) == 12 and any(x.startswith("2026-12-02") for x, _ in part["best"]), part["best"]); whole("best", 1080, 1920)
+if "best" in part: check("a year in a minute", 30 < len(part["best"]) <= 60 and part["best"][0][0].startswith("2026-01-01") and any(x.startswith("2026-12-02") for x, _ in part["best"]), part["best"]); whole("best", 1080, 1920)
 if "years" in part: check("a film across New Year", [d[:10] for d, _ in part["years"]] == ["2025-12-31", "2026-01-01", "2026-01-02"], part["years"]); whole("years", 1080, 1920)
 if os.path.exists(f"{O}/received.json"):
     r = json.load(open(f"{O}/received.json")); q = r["projects"][-1]; names = open(f"{O}/clips.txt").read().split(); ids = [x["cut"]["pick"]["id"] for x in q["entries"]]

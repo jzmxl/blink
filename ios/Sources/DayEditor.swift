@@ -367,14 +367,14 @@ struct DayMenu: View {
     @State private var writing = false
     var body: some View {
         Menu {
-            let all = app.cuts(spot), n = min(app.part, max(0, all.count - 1)), own: Bool = { if case .project(let p) = spot { return app.named(p)?.dated == false }; return true }()
+            let all = app.cuts(spot), n = min(app.part, max(0, all.count - 1)), project: Bool = { if case .project = spot { return true }; return false }(), own: Bool = { if case .project(let p) = spot { return app.named(p)?.dated == false }; return true }()
             if editing, all.indices.contains(n) {
                 Section(all.count > 1 ? "Clip \(n + 1) of \(all.count)" : "This clip") {
                     if n > 0 && own { Button("Move earlier", systemImage: "arrow.left") { move(n, n - 1) } }
                     if n < all.count - 1 && own { Button("Move later", systemImage: "arrow.right") { move(n, n + 1) } }
                     Button(all[n].apart ? "Put back in films" : "Keep out of films", systemImage: all[n].apart ? "film" : "lock") { app.edit(spot) { $0[n].apart.toggle() } }
                     Button("Share this clip", systemImage: "square.and.arrow.up") { app.share(all[n], app.date(spot, n), films) }.disabled(films.making != nil)
-                    if all.count > 1 { Button("Take this clip off", systemImage: "minus.circle", role: .destructive) { app.edit(spot) { _ = $0.remove(at: n) }; app.part = max(0, n - 1) } }
+                    if all.count > 1 || project { Button("Take this clip off", systemImage: "minus.circle", role: .destructive) { app.edit(spot) { _ = $0.remove(at: n) }; app.part = max(0, n - 1) } }
                 }
             }
             if case .day(let day) = spot {
