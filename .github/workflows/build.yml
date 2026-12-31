@@ -24,7 +24,9 @@ jobs:
           mkdir -p out/Payload && cd ios && xcodegen --quiet
           xcodebuild -project Blink.xcodeproj -scheme Blink -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath dev CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO "OTHER_SWIFT_FLAGS=$PATIENT" build > ../device.log 2>&1 || { grep -E "error:|BUILD" -A2 ../device.log | sort -u | head -120; exit 1; }
-          cp -R dev/Build/Products/Release-iphoneos/Blink.app ../out/Payload/ && test -s ../out/Payload/Blink.app/places.bin && cd ../out && zip -qry Blink.ipa Payload && unzip -tq Blink.ipa && ls -la
+          cp -R dev/Build/Products/Release-iphoneos/Blink.app ../out/Payload/ && test -s ../out/Payload/Blink.app/places.bin && test -d ../out/Payload/Blink.app/PlugIns/Extras.appex
+          # Some signing tools can't handle widgets, so there's one with and one without.
+          cd ../out && zip -qry Blink-Widget.ipa Payload && rm -rf Payload/Blink.app/PlugIns && zip -qry Blink.ipa Payload && unzip -tq Blink.ipa && unzip -tq Blink-Widget.ipa && ls -la
       - name: Check the finished app has no internet code
         run: test/private.sh "$PWD/out/Payload/Blink.app" && rm -r out/Payload
       - uses: actions/upload-artifact@v4
@@ -59,4 +61,4 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: ipa }
       - env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "v1.1-${{ github.run_number }}" Blink.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Blink 1.1 (${{ github.run_number }})" --notes "Unsigned, so sign it with your own certificate."
+        run: gh release create "v1.2-${{ github.run_number }}" Blink.ipa Blink-Widget.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Blink 1.2 (${{ github.run_number }})" --notes "Unsigned, so sign it with your own certificate."

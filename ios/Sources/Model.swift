@@ -1,6 +1,9 @@
 import Photos
 import SwiftUI
 
+/// Where a set of clips belongs.
+enum Spot: Hashable { case day(Day), project(String) }
+
 @MainActor final class AppModel: NSObject, ObservableObject {
     enum Access { case ask, all, some, none }
 
@@ -14,11 +17,22 @@ import SwiftUI
     @Published private(set) var segments: [Segment] = []
     /// This year's days that have something on them.
     private(set) var filled: [Day] = []
-    private var states: [Day: State] = [:], known: [String: Item] = [:], alive: Set<String> = [], named: [String: String?] = [:]
-    @Published var year: Int { didSet { if year != oldValue { yearChanged() } } }
+    private var states: [Day: State] = [:], known: [String: Item] = [:], alive: Set<String> = [], towns: [String: String?] = [:]
+    @Published var year: Int { didSet { project = nil; if year != oldValue { yearChanged() } } }
     @Published var day: Day { didSet { if day != oldValue { part = 0 } } }
     /// Which of the day's clips is open.
     @Published var part = 0
+    /// The project that's open instead of a year.
+    @Published var project: String? { didSet { if project != oldValue { part = 0; reel.stop() } } }
+    @Published private(set) var trips: [Trip] = []
+    /// Something that was sent to Blink, waiting for a yes.
+    @Published var arrived: Arrival?
+    /// A project that's ready to send, and how far along the next one is.
+    @Published var sending: Films.Film?
+    @Published var packing: Double?
+    var packJob: Task<Void, Never>?
+    /// Somewhere to put clips, while they're being chosen.
+    @Published var adding: Spot?
     @Published var tab = 0
     @Published var film: FilmOptions { didSet { if let d = try? JSONEncoder().encode(film) { UserDefaults.standard.set(d, forKey: "film") } } }
     @Published var look: Look { didSet { UserDefaults.standard.set(look.rawValue, forKey: "look") } }
@@ -61,10 +75,19 @@ import SwiftUI
             // Photos reports lots of changes that don't matter here. Starting again for each one would mean never finishing.
             if loaded && found == items { return }
             let first = !loaded; items = found; loaded = true
-            known = Dictionary(found.values.joined().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }); alive = Set(known.keys); Trial.note("\(found.values.map(\.count).reduce(0, +)) items")
+            known = Dictionary(found.values.joined().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }); towns = [:]; ownClips(); Trial.note("\(found.values.map(\.count).reduce(0, +)) items")
             if first { start() }
-            refresh(); measure()
+            refresh(); measure(); findTrips()
         }
+    }
+    /// Clips that came with projects aren't in the camera roll, so they're listed separately.
+    private func ownClips() {
+        for e in diary.projects.flatMap(\.entries) { if let u = Library.own(e.cut.pick.id), FileManager.default.fileExists(atPath: u.path) { known[e.cut.pick.id] = Item(id: e.cut.pick.id, kind: e.cut.pick.kind, date: e.date, seconds: e.cut.pick.seconds) } }
+        alive = Set(known.keys)
+    }
+    private func findTrips() {
+        let all = items
+        Task { trips = await Task.detached(priority: .utility) { Trips.find(all.mapValues { d in d.compactMap { i in i.lat.flatMap { la in i.lon.map { (lat: la, lon: $0) } } } }) }.value }
     }
     /// Opens on this year, or last year if this one has only just begun.
     private func start() {
@@ -79,7 +102,7 @@ import SwiftUI
     /// Looks closely at each day that's new or has changed, newest first, a few at a time.
     func measure() {
         measuring?.cancel()
-        let wanted = stale(days(year)); guard !wanted.isEmpty else { progress = nil; return }
+        let wanted = stale(days(year)); guard !wanted.isEmpty else { progress = nil; glance(); return }
         measuring = Task { await closely(wanted) }
     }
     private func stale(_ d: [Day]) -> [Day] { d.sorted(by: >).filter { diary.found[$0.key]?.mark != Rules.mark(items[$0] ?? [], savedToo: savedToo) } }
@@ -98,10 +121,10 @@ import SwiftUI
             }
         }
         if Task.isCancelled { return }
-        progress = nil; refresh(); save()
+        progress = nil; refresh(); save(); glance()
     }
     /// Finishes looking at these days, so a film is made from the best second of each.
-    private func finish(_ d: [Day]) async {
+    func finish(_ d: [Day]) async {
         // Something else may ask for other days meanwhile, so keep going until these are done.
         for _ in 0..<20 where !Task.isCancelled {
             let wanted = stale(d); if wanted.isEmpty { break }
@@ -137,18 +160,66 @@ import SwiftUI
         let gone = (choice(d).cuts ?? []).filter { !alive.contains($0.pick.id) }
         self.change(d) { $0.cuts = mine.map { $0.settled() } + gone; $0.hidden = false }
     }
-    func use(_ i: Item, on d: Day, at n: Int) { let p = best(i); edit(d) { if $0.indices.contains(n) { $0[n] = $0[n].swapped(p) } else { $0.append(Cut(p)) } }; learn(d, i.id) }
-    func add(_ i: Item, on d: Day) { let p = best(i); edit(d) { $0.append(Cut(p)) }; if d == day { part = max(0, cuts(d).count - 1) }; learn(d, i.id) }
-    func change(_ d: Day, _ edit: (inout Choice) -> Void) { diary.change(d, edit); refresh(); save() }
-    /// Live Photos don't say how long they are until they're opened.
-    private func learn(_ d: Day, _ id: String) {
-        guard cuts(d).contains(where: { $0.pick.id == id && $0.pick.kind == .live && $0.pick.seconds == 0 }) else { return }
-        Task {
-            guard let film = try? await Library.film(id, .live), let s = try? await film.load(.duration).seconds, s > 0 else { return }
-            edit(d) { for n in $0.indices where $0[n].pick.id == id && $0[n].pick.seconds == 0 { $0[n].pick.seconds = s } }
+    // MARK: Days and projects alike
+
+    func cuts(_ s: Spot) -> [Cut] { switch s { case .day(let d): cuts(d); case .project(let p): entries(p).map(\.cut) } }
+    private func entries(_ p: String) -> [Project.Entry] { (named(p)?.entries ?? []).filter { alive.contains($0.cut.pick.id) } }
+    func named(_ p: String) -> Project? { diary.projects.first { $0.id == p } }
+    func change(_ p: String, _ edit: (inout Project) -> Void) { guard let n = diary.projects.firstIndex(where: { $0.id == p }) else { return }; edit(&diary.projects[n]); save() }
+    func add(_ p: Project) { diary.projects.append(p); ownClips(); save() }
+    func remove(_ p: String) {
+        project = nil; diary.projects.removeAll { $0.id == p }; save()
+        // Clips that came with it and aren't used anywhere else go too. The camera roll is never touched.
+        let used = Set(diary.projects.flatMap(\.entries).compactMap { Library.own($0.cut.pick.id)?.lastPathComponent })
+        for u in (try? FileManager.default.contentsOfDirectory(at: Store.clips, includingPropertiesForKeys: nil)) ?? [] where !used.contains(u.lastPathComponent) { try? FileManager.default.removeItem(at: u) }
+    }
+    var backup: Backup { diary.backup(known) }
+    /// Adds a backup to what's here, and says what happened.
+    func restore(_ b: Backup) -> String {
+        let x = diary.add(b, known); ownClips(); refresh(); save()
+        if x.days + x.projects == 0 { return "Everything in that backup is already here." }
+        return "Added \(count(x.days, "day")) and \(count(x.projects, "project"))." + (x.lost > 0 ? " \(count(x.lost, "clip isn't", "clips aren't")) on this iPhone, so Blink's own picks are used until they are." : "")
+    }
+    /// Puts something just filmed in the camera roll, the same as the Camera app would.
+    func keep(_ u: URL) async {
+        do {
+            try await PHPhotoLibrary.shared().performChanges { let o = PHAssetResourceCreationOptions(); o.originalFilename = "IMG_Blink.mov"; PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: u, options: o) }
+            let t = Day(Date()); year = t.year; day = t; tab = 0
+        } catch { problem = "That clip couldn't be saved to Photos." }
+        try? FileManager.default.removeItem(at: u)
+    }
+    /// The day a clip was filmed.
+    func date(_ s: Spot, _ n: Int) -> Day { switch s { case .day(let d): return d; case .project(let p): let e = entries(p); return e.indices.contains(n) ? Day(e[n].date) : day } }
+    /// What else was filmed that day.
+    func clips(_ s: Spot, _ n: Int) -> [Item] { clips(date(s, n)) }
+    func edit(_ s: Spot, _ change: (inout [Cut]) -> Void) {
+        switch s {
+        case .day(let d): edit(d, change)
+        case .project(let p):
+            let was = entries(p), dates = Dictionary(was.map { ($0.cut.pick.id, $0.date) }, uniquingKeysWith: { a, _ in a }); var mine = was.map(\.cut); change(&mine)
+            let open = mine.indices.contains(part) ? mine[part] : nil
+            self.change(p) { x in
+                let gone = x.entries.filter { !alive.contains($0.cut.pick.id) }
+                x.entries = mine.map { Project.Entry(cut: $0.settled(), date: dates[$0.pick.id] ?? known[$0.pick.id]?.date ?? Date()) } + gone; x.settle()
+            }
+            // Date order may have moved it, so stay on the same clip.
+            if let open, let n = cuts(s).firstIndex(where: { $0.pick.id == open.pick.id && $0.pick.start == open.settled().pick.start }) { part = n }
         }
     }
-
+    func use(_ i: Item, on s: Spot, at n: Int) { let p = best(i); edit(s) { if $0.indices.contains(n) { $0[n] = $0[n].swapped(p) } else { $0.append(Cut(p)) } }; learn(s, i.id) }
+    func add(_ i: [Item], on s: Spot) {
+        let p = i.map(best); edit(s) { $0 += p.map(Cut.init) }; i.forEach { learn(s, $0.id) }
+        if let last = p.last, let n = cuts(s).lastIndex(where: { $0.pick.id == last.id }) { part = n }
+    }
+    /// Live Photos don't say how long they are until they're opened.
+    private func learn(_ s: Spot, _ id: String) {
+        guard cuts(s).contains(where: { $0.pick.id == id && $0.pick.kind == .live && $0.pick.seconds == 0 }) else { return }
+        Task {
+            guard let film = try? await Library.film(id, .live), let t = try? await film.load(.duration).seconds, t > 0 else { return }
+            edit(s) { for n in $0.indices where $0[n].pick.id == id && $0[n].pick.seconds == 0 { $0[n].pick.seconds = t } }
+        }
+    }
+    func change(_ d: Day, _ edit: (inout Choice) -> Void) { diary.change(d, edit); refresh(); save() }
     enum State { case clip, hidden, inCloud, skipped, empty }
     func state(_ d: Day) -> State { d.year == year ? states[d] ?? .empty : work(d) }
     private func work(_ d: Day) -> State {
@@ -162,22 +233,42 @@ import SwiftUI
 
     /// The town a clip was filmed in.
     func place(_ c: Cut) -> String? {
-        if let n = named[c.pick.id] { return n }
-        let n = known[c.pick.id].flatMap(Atlas.name); named[c.pick.id] = .some(n); return n
+        if let n = towns[c.pick.id] { return n }
+        let n = known[c.pick.id].flatMap(Atlas.name); towns[c.pick.id] = .some(n); return n
     }
     /// A line about the day: what was written on it, or else where it was.
+    func about(_ s: Spot) -> String? { switch s { case .day(let d): about(d); case .project: cuts(s).indices.contains(part) ? about(cuts(s)[part]) : nil } }
+    private func about(_ c: Cut) -> String? { c.caption.isEmpty ? place(c) : c.caption }
     func about(_ d: Day) -> String? { let c = cuts(d); return c.first { !$0.caption.isEmpty }?.caption ?? c.first.flatMap(place) }
 
     // MARK: Films
 
     /// Days with something in the camera roll, or with a clip put on them from another date.
     func days(in r: FilmRange) -> [Day] { Set(items.keys.filter(r.has)).union(diary.choices.filter { $0.value.cuts != nil }.keys.compactMap(Day.init(key:)).filter(r.has)).sorted() }
-    func segments(in r: FilmRange, stars: Bool) -> [Segment] { diary.segments(days(in: r), items, alive: alive, starsOnly: stars) }
+    func segments(in r: FilmRange, stars: Bool) -> [Segment] {
+        switch r {
+        case .project(let p): return named(p)?.segments(alive: alive, starsOnly: stars) ?? []
+        case .best: return Rules.highlights(diary.segments(days(in: r), items, alive: alive), most: 60)
+        default: return diary.segments(days(in: r), items, alive: alive, starsOnly: stars)
+        }
+    }
+    func name(_ r: FilmRange) -> String {
+        switch r {
+        case .year(let y): return String(y)
+        case .month(let y, let m): return "\(Day(y, m, 1).monthName) \(y)"
+        case .dates(let a, let b):
+            if let t = trips.first(where: { $0.first == min(a, b) && $0.last == max(a, b) }) { return tripName(t) + " " + String(t.first.year) }
+            return a == b ? a.short : "\(min(a, b).short) to \(max(a, b).short)"
+        case .best(let y): return "\(y) in a minute"
+        case .project(let p): return (named(p)?.name ?? "Project").components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: " ")
+        }
+    }
+    func tripName(_ t: Trip) -> String { Atlas.name(t.lat, t.lon) ?? "Trip" }
     func make(_ r: FilmRange, _ films: Films) {
-        reel.stop(); let o = film
-        films.make(r.name + (o.stars ? ", big moments" : ""), o, look) { [weak self] in
+        reel.stop(); let o = film, big: Bool = { if case .best = r { return false }; return o.stars }()
+        films.make(name(r) + (big ? ", big moments" : ""), o, look) { [weak self] in
             guard let self else { return [] }
-            await self.finish(self.days(in: r)); return self.placed(self.segments(in: r, stars: o.stars), o)
+            await self.finish(self.days(in: r)); return self.placed(self.segments(in: r, stars: big), o)
         }
     }
     /// One clip by itself, ready to send to somebody.
@@ -248,13 +339,4 @@ extension FilmOptions {
     }
     var size: CGSize { CGSize(width: pixels.w, height: pixels.h) }
     var tune: URL? { music.isEmpty ? nil : Trial.value("music").map { URL(fileURLWithPath: $0) } ?? Store.music.appendingPathComponent(music) }
-}
-extension FilmRange {
-    var name: String {
-        switch self {
-        case .year(let y): String(y)
-        case .month(let y, let m): "\(Day(y, m, 1).monthName) \(y)"
-        case .dates(let a, let b): a == b ? a.short : "\(min(a, b).short) to \(max(a, b).short)"
-        }
-    }
 }

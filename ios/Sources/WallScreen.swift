@@ -15,12 +15,12 @@ struct WallScreen: View {
                 picture.frame(minHeight: 180, idealHeight: 180, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 20))
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 1) { Text(app.day.long).font(.headline); if let a = app.about(app.day) { Text(a).font(.subheadline).foregroundStyle(look.soft).lineLimit(1) } }.frame(maxWidth: .infinity, alignment: .leading)
-                    if !reel.playing { DayMenu(day: app.day); Button { editing = app.day } label: { Image(systemName: "slider.horizontal.below.rectangle") }.buttonStyle(RoundButton()).accessibilityLabel("Change this day's clips") }
+                    if !reel.playing { DayMenu(spot: .day(app.day)); Button { editing = app.day } label: { Image(systemName: "slider.horizontal.below.rectangle") }.buttonStyle(RoundButton()).accessibilityLabel("Change this day's clips") }
                 }.frame(minHeight: 44)
                 WallView(year: app.year, day: app.day) { d in if d != app.day { reel.stop(); app.day = d; Tap.small() } }
                 PlayButton(reel: reel)
             }
-        }.sheet(item: $editing) { DaySheet(day: $0).environmentObject(app).environmentObject(films).environment(\.look, look) }
+        }.sheet(item: $editing) { DaySheet(spot: .day($0)).environmentObject(app).environmentObject(films).environment(\.look, look) }
         .onAppear { if Trial.value("screen") == "edit" { editing = app.day } }
     }
     @ViewBuilder private var picture: some View {
@@ -74,27 +74,43 @@ struct WallView: View {
     }
 }
 
-/// The year, how much of it there is, and how the search is going.
+/// The year or project, how much of it there is, and how the search is going.
 struct TopLine: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
+    @State private var filming = false
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            YearMenu(); Spacer()
+        let list = app.project.map { app.segments(in: .project($0), stars: false) } ?? app.segments, much = lengthWords(Int(list.reduce(0) { $0 + $1.cut.span }.rounded()))
+        HStack(spacing: 12) {
+            YearMenu(); Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 1) {
-                Text("\(count(Set(app.segments.map(\.day)).count, "day")), \(lengthWords(Int(app.segments.reduce(0) { $0 + $1.cut.span }.rounded())))").font(.subheadline).monospacedDigit()
-                if let p = app.progress { Text("Looking closely, \(p.done) of \(p.of)").font(.caption).monospacedDigit().foregroundStyle(look.soft) }
-            }.multilineTextAlignment(.trailing)
-        }
+                Text(app.project == nil ? count(Set(list.map(\.day)).count, "day") : count(list.count, "clip")).font(.subheadline.weight(.medium))
+                if let p = app.progress { Text("Looking, \(p.done) of \(p.of)").foregroundStyle(look.soft) } else { Text(much).foregroundStyle(look.soft) }
+            }.font(.subheadline).monospacedDigit().multilineTextAlignment(.trailing).lineLimit(1).minimumScaleFactor(0.8)
+            Button { if Camera.ready { app.reel.stop(); filming = true } else { app.problem = "The camera can't be used right now." } } label: { Image(systemName: "video.fill") }.buttonStyle(RoundButton()).accessibilityLabel("Film something now")
+        }.fullScreenCover(isPresented: $filming) { Camera { u in Task { await app.keep(u) } }.ignoresSafeArea() }
     }
 }
 struct YearMenu: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
+    @State private var naming = false
+    @State private var name = ""
+    private var title: String { app.project.flatMap(app.named)?.name ?? String(app.year) }
     var body: some View {
-        Menu { ForEach(app.years, id: \.self) { y in Button { app.year = y } label: { if y == app.year { Label(String(y), systemImage: "checkmark") } else { Text(String(y)) } } } }
-        label: { HStack(spacing: 5) { Text(String(app.year)).font(.title.weight(.semibold)).monospacedDigit(); Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold)) }.foregroundStyle(look.text).frame(minHeight: 44) }
-            .accessibilityLabel("Year, \(String(app.year))")
+        Menu {
+            Section("Years") { ForEach(app.years, id: \.self) { y in Button { app.year = y } label: { if y == app.year && app.project == nil { Label(String(y), systemImage: "checkmark") } else { Text(String(y)) } } } }
+            Section("Projects") {
+                ForEach(app.diary.projects) { p in Button { app.project = p.id } label: { if p.id == app.project { Label(p.name, systemImage: "checkmark") } else { Text(p.name) } } }
+                Button("New project", systemImage: "plus") { name = ""; naming = true }
+            }
+        } label: { HStack(spacing: 5) { Text(title).font(.title.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6); Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold)) }.foregroundStyle(look.text).frame(minHeight: 44) }
+            .accessibilityLabel(app.project == nil ? "Year, \(title)" : "Project, \(title)")
+            .alert("New project", isPresented: $naming) {
+                TextField("Name", text: $name)
+                Button("Create") { app.start(name) }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("A film about one thing, with clips from any date.") }
     }
 }
 

@@ -25,6 +25,7 @@ struct SettingsScreen: View {
                     }.tint(look.accent).padding(.horizontal, 14).background(look.card, in: RoundedRectangle(cornerRadius: 20))
                     Text("Picking again keeps every change you've made yourself.").font(.footnote).foregroundStyle(look.soft)
                 }
+                EverydaySettings()
                 if !app.inCloud.isEmpty { days("Only in iCloud", "These days are left out, because their clips aren't on this iPhone. Open them in Photos to bring them back.", app.inCloud) { Text($0.long) } }
                 if !hidden.isEmpty { days("Left out by you", nil, hidden) { d in HStack { Text(d.long); Spacer(); Button("Show") { app.change(d) { $0.hidden = false } }.fontWeight(.semibold).tint(look.text).frame(minHeight: 44) } } }
 
@@ -32,7 +33,7 @@ struct SettingsScreen: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Nothing leaves this iPhone").font(.headline)
                     Text("Blink has no internet code, no account and no tracking. Clips are picked, and films are made, on this iPhone. It never changes or deletes your photos, and it can't see your Hidden album.")
-                    Text("Films only leave Blink if you share them or save them to Photos.")
+                    Text("Films, projects and backups only leave Blink if you send or save them yourself.")
                     Text("To check for yourself, open Settings, then Privacy & Security, then App Privacy Report. Blink shouldn't be listed under network activity.")
                 }.font(.subheadline).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(look.card, in: RoundedRectangle(cornerRadius: 20))
                 Text("Town names come from GeoNames (geonames.org), under CC BY 4.0. They're kept inside the app, so nothing is looked up online.").font(.footnote).foregroundStyle(look.soft)

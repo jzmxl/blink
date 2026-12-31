@@ -10,7 +10,7 @@ enum Tool: String, CaseIterable {
 
 /// One day: the clips it uses, everything that can be changed about them, and everything else from that day.
 struct DayEditor: View {
-    let day: Day
+    let spot: Spot
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var films: Films
     @Environment(\.look) private var look
@@ -24,15 +24,17 @@ struct DayEditor: View {
     @State private var writing = false
     @State private var elsewhere = false
 
-    private var cuts: [Cut] { app.cuts(day) }
+    private var cuts: [Cut] { app.cuts(spot) }
     private var n: Int { min(app.part, max(0, cuts.count - 1)) }
+    /// The day the open clip was filmed.
+    private var day: Day { app.date(spot, n) }
 
     var body: some View {
         let all = cuts, at = min(app.part, max(0, all.count - 1))
         VStack(spacing: 12) {
             if all.isEmpty {
-                NothingHere(day: day).frame(minHeight: 200, maxHeight: .infinity)
-                if app.state(day) != .hidden { Button("Add from another date") { elsewhere = true }.buttonStyle(MainButton(quiet: true)) }
+                if case .day(let d) = spot { NothingHere(day: d).frame(minHeight: 200, maxHeight: .infinity) }
+                if app.choice(day).hidden == false { Button("Add from another date") { elsewhere = true }.buttonStyle(MainButton(quiet: true)) }
             } else {
                 let c = draft ?? all[at]
                 picture(c, all.count, at).frame(minHeight: 200, idealHeight: 200, maxHeight: .infinity)
@@ -40,10 +42,10 @@ struct DayEditor: View {
                 panel(c, all, at).frame(maxWidth: .infinity, minHeight: c.whole > c.span + 0.05 && c.pick.kind != .photo ? 184 : 104, alignment: .top)
             }
         }
-        .onChange(of: day) { draft = nil; scrubbing = false; grip = nil }.onChange(of: app.part) { draft = nil }
+        .onChange(of: spot) { draft = nil; scrubbing = false; grip = nil }.onChange(of: app.part) { draft = nil }
         .onDisappear { commit() }
-        .sheet(isPresented: $writing) { CaptionSheet(day: day, n: n).environmentObject(app).environment(\.look, look) }
-        .sheet(isPresented: $elsewhere) { Elsewhere(day: day) { app.add($0, on: day); tool = .clip }.environmentObject(app).environment(\.look, look) }
+        .sheet(isPresented: $writing) { CaptionSheet(spot: spot, n: n).environmentObject(app).environment(\.look, look) }
+        .sheet(isPresented: $elsewhere) { Elsewhere(spot: spot) { app.add($0, on: spot); tool = .clip }.environmentObject(app).environment(\.look, look) }
         .sheet(item: $films.handed) { ShareSheet(url: $0.url) }
         .onAppear { if Trial.value("sheet") == "caption" { writing = true } else if Trial.value("sheet") == "elsewhere" { elsewhere = true } else if Trial.value("sheet") == "share", let c = cuts.first { app.share(c, day, films) } }
     }
@@ -51,7 +53,7 @@ struct DayEditor: View {
     // MARK: Changing things
 
     private func put(_ change: (inout Cut) -> Void) { guard cuts.indices.contains(n) else { return }; var c = draft ?? cuts[n]; change(&c); draft = c.settled() }
-    private func commit() { guard let d = draft else { return }; let i = n; app.edit(day) { if $0.indices.contains(i) && $0[i].pick.id == d.pick.id { $0[i] = d } }; draft = nil }
+    private func commit() { guard let d = draft else { return }; let i = n; app.edit(spot) { if $0.indices.contains(i) && $0[i].pick.id == d.pick.id { $0[i] = d } }; draft = nil }
     private func now(_ change: (inout Cut) -> Void) { Tap.small(); put(change); commit() }
 
     // MARK: The picture
@@ -127,7 +129,7 @@ struct DayEditor: View {
         VStack(spacing: 10) {
             switch tool {
             case .clip: strip(c); row(all, at, adding: false)
-            case .add: note("Tap a clip to add it to this day."); row(all, at, adding: true)
+            case .add: note("Tap a clip to add it."); row(all, at, adding: true)
             case .length: length(c)
             case .frame: frame(c)
             case .light: slider("Brightness", c.light == 0 ? "As filmed" : (c.light > 0 ? "+" : "−") + "\(Int((abs(c.light) * 100).rounded()))", Binding { c.light } set: { x in put { $0.light = abs(x) < 0.04 ? 0 : x } }, -1...1, "sun.min", "sun.max")
@@ -157,13 +159,13 @@ struct DayEditor: View {
     private func tenths(_ x: Double) -> String { x.formatted(.number.precision(.fractionLength(0...1))) }
 
     private func row(_ all: [Cut], _ at: Int, adding: Bool) -> some View {
-        let list = app.clips(day)
+        let list = app.clips(spot, n)
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 8) {
                 if adding { Button { elsewhere = true } label: { VStack(spacing: 3) { Image(systemName: "calendar.badge.plus").font(.system(size: 18, weight: .medium)); Text("Other date").font(.system(size: 11, weight: .medium)) }.foregroundStyle(look.text).frame(width: 74, height: 68).background(look.raised, in: RoundedRectangle(cornerRadius: 13)) }.buttonStyle(.plain).accessibilityLabel("Add from another date") }
                 ForEach(list.prefix(120), id: \.id) { i in
                     let used = all.indices.first { all[$0].pick.id == i.id }
-                    Button { Tap.small(); commit(); if adding { app.add(i, on: day) } else { app.use(i, on: day, at: at) } } label: { ClipTile(item: i, on: !adding && all[at].pick.id == i.id, number: all.count > 1 ? used.map { $0 + 1 } : nil) }.buttonStyle(.plain)
+                    Button { Tap.small(); commit(); if adding { app.add([i], on: spot) } else { app.use(i, on: spot, at: at) } } label: { ClipTile(item: i, on: !adding && all[at].pick.id == i.id, number: all.count > 1 ? used.map { $0 + 1 } : nil) }.buttonStyle(.plain)
                 }
             }.padding(3)
         }.frame(height: 74).padding(.horizontal, -3)
@@ -263,13 +265,13 @@ struct StripBar: View {
 
 /// Words for a clip, with the place it was filmed ready to use.
 private struct CaptionSheet: View {
-    let day: Day, n: Int
+    let spot: Spot, n: Int
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
     @Environment(\.dismiss) private var dismiss
     @State private var words = ""
     @FocusState private var typing: Bool
-    private var cut: Cut? { let c = app.cuts(day); return c.indices.contains(n) ? c[n] : nil }
+    private var cut: Cut? { let c = app.cuts(spot); return c.indices.contains(n) ? c[n] : nil }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack { Text("Caption").font(.title3.weight(.semibold)); Spacer(); Button { keep() } label: { Image(systemName: "checkmark") }.buttonStyle(RoundButton()).accessibilityLabel("Done") }
@@ -282,48 +284,55 @@ private struct CaptionSheet: View {
             .onAppear { words = cut?.caption ?? ""; typing = true }.onDisappear { save() }
     }
     private func keep() { save(); dismiss() }
-    private func save() { let w = words.trimmingCharacters(in: .whitespacesAndNewlines); if let c = cut, c.caption != w { app.edit(day) { if $0.indices.contains(n) { $0[n].caption = w } } } }
+    private func save() { let w = words.trimmingCharacters(in: .whitespacesAndNewlines); if let c = cut, c.caption != w { app.edit(spot) { if $0.indices.contains(n) { $0[n].caption = w } } } }
 }
 
-/// Everything in the camera roll, a year at a time, to put a clip on a different day.
+/// Everything in the camera roll, a year at a time, to put clips on a day or in a project.
 struct Elsewhere: View {
-    let day: Day, chosen: (Item) -> Void
+    let spot: Spot, chosen: ([Item]) -> Void
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
     @Environment(\.dismiss) private var dismiss
     @State private var year = 0
     @State private var months: [(month: Int, items: [Item])] = []
+    @State private var picked: [Item] = []
+    private var title: String { switch spot { case .day(let d): "Add to \(d.noon.formatted(.dateTime.day().month(.wide)))"; case .project(let p): "Add to \(app.named(p)?.name ?? "project")" } }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 1) { Text("Add to \(day.noon.formatted(.dateTime.day().month(.wide)))").font(.title3.weight(.semibold)); Text("From another date").font(.subheadline).foregroundStyle(look.soft) }
-                Spacer()
+                Text(title).font(.title3.weight(.semibold)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                 Menu { ForEach(app.years, id: \.self) { y in Button(String(y)) { year = y } } } label: { HStack(spacing: 5) { Text(String(year)).monospacedDigit(); Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)) }.font(.headline).foregroundStyle(look.text).frame(minHeight: 44) }.accessibilityLabel("Year, \(String(year))")
                 Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).accessibilityLabel("Close")
             }.padding([.horizontal, .top], 16)
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), alignment: .leading, spacing: 4) {
                     ForEach(months, id: \.month) { m in
-                        Section { ForEach(m.items, id: \.id) { i in Button { Tap.small(); chosen(i); dismiss() } label: { tile(i) }.buttonStyle(.plain) } }
+                        Section { ForEach(m.items, id: \.id) { i in Button { tap(i) } label: { tile(i) }.buttonStyle(.plain) } }
                         header: { Text(Day(year, m.month, 1).monthName).font(.headline).padding(.top, 14).padding(.bottom, 2) }
                     }
                 }.padding(.horizontal, 16)
                 if months.isEmpty { Text("Nothing from \(String(year))").foregroundStyle(look.soft).padding(40).frame(maxWidth: .infinity) }
             }
+            Button(picked.isEmpty ? "Tap the clips you want" : "Add \(count(picked.count, "clip"))") { chosen(picked); dismiss() }.buttonStyle(MainButton()).disabled(picked.isEmpty).padding([.horizontal, .bottom], 16)
         }.foregroundStyle(look.text).background(look.bg).presentationDragIndicator(.visible)
-            .onAppear { year = day.year }.onChange(of: year) { fill() }
+            .onAppear { if case .day(let d) = spot { year = d.year } else { year = app.year } }.onChange(of: year) { fill() }
     }
+    private func tap(_ i: Item) { Tap.small(); if let n = picked.firstIndex(where: { $0.id == i.id }) { picked.remove(at: n) } else { picked.append(i) } }
     private func fill() {
-        let all = app.items.filter { $0.key.year == year && $0.key != day }
+        var skip: Day?; if case .day(let d) = spot { skip = d }
+        let all = app.items.filter { $0.key.year == year && $0.key != skip }
         months = (1...12).reversed().compactMap { (m: Int) -> (month: Int, items: [Item])? in
             var i: [Item] = []; for (d, x) in all where d.month == m { i += x.filter { !$0.screenshot } }
             i.sort { $0.date > $1.date }; return i.isEmpty ? nil : (month: m, items: i)
         }
     }
     private func tile(_ i: Item) -> some View {
-        Color.clear.aspectRatio(1, contentMode: .fit).overlay { Still(pick: Rules.rough(i), side: 200, opening: false) }.clipShape(RoundedRectangle(cornerRadius: 8))
+        let n = picked.firstIndex { $0.id == i.id }
+        return Color.clear.aspectRatio(1, contentMode: .fit).overlay { Still(pick: Rules.rough(i), side: 200, opening: false) }.clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .bottomLeading) { if i.kind == .video { Text(lengthWords(max(1, Int(i.seconds.rounded())))).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.55), in: Capsule()).padding(4) } }
-            .accessibilityElement().accessibilityLabel("\(i.kind == .video ? "Video" : "Photo"), \(i.date.formatted(date: .long, time: .shortened))").accessibilityAddTraits(.isButton)
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(look.accent, lineWidth: n == nil ? 0 : 4) }
+            .overlay(alignment: .topTrailing) { if let n { Text("\(n + 1)").font(.system(size: 13, weight: .bold)).foregroundStyle(look.onAccent).frame(minWidth: 24, minHeight: 24).background(look.accent, in: Circle()).padding(6) } }
+            .accessibilityElement().accessibilityLabel("\(i.kind == .video ? "Video" : "Photo"), \(i.date.formatted(date: .long, time: .shortened))").accessibilityAddTraits(n == nil ? .isButton : [.isButton, .isSelected])
     }
 }
 
@@ -340,53 +349,96 @@ struct NothingHere: View {
             case .hidden: Text("This day is left out of your films.").foregroundStyle(look.soft); Button("Show this day") { app.change(day) { $0.hidden = false } }.buttonStyle(MainButton()).fixedSize()
             case .inCloud: Text("Open that day in Photos to bring its clips back onto this iPhone. Blink never downloads anything itself.").foregroundStyle(look.soft)
             case .skipped: Text("Blink found only saved videos or paperwork.").foregroundStyle(look.soft)
-                if let i = app.clips(day).first { Button("Use one anyway") { app.use(i, on: day, at: 0) }.buttonStyle(MainButton()).fixedSize() }
+                if let i = app.clips(day).first { Button("Use one anyway") { app.use(i, on: .day(day), at: 0) }.buttonStyle(MainButton()).fixedSize() }
             default: EmptyView()
             }
         }.multilineTextAlignment(.center).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity).background(look.raised, in: RoundedRectangle(cornerRadius: 20))
     }
 }
 
-/// Hide the day, or go back to what Blink picked. In the editor it also has the open clip's own choices.
+/// Write about the day, hide it, or go back to what Blink picked. In the editor it also has the open clip's own choices.
 struct DayMenu: View {
-    let day: Day
+    let spot: Spot
     var editing = false
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var films: Films
+    @Environment(\.look) private var look
+    @State private var writing = false
     var body: some View {
         Menu {
-            let c = app.choice(day), all = app.cuts(day), n = min(app.part, max(0, all.count - 1))
+            let all = app.cuts(spot), n = min(app.part, max(0, all.count - 1)), own: Bool = { if case .project(let p) = spot { return app.named(p)?.dated == false }; return true }()
             if editing, all.indices.contains(n) {
                 Section(all.count > 1 ? "Clip \(n + 1) of \(all.count)" : "This clip") {
-                    if n > 0 { Button("Move earlier", systemImage: "arrow.left") { move(n, n - 1) } }
-                    if n < all.count - 1 { Button("Move later", systemImage: "arrow.right") { move(n, n + 1) } }
-                    Button(all[n].apart ? "Put back in films" : "Keep out of films", systemImage: all[n].apart ? "film" : "lock") { app.edit(day) { $0[n].apart.toggle() } }
-                    Button("Share this clip", systemImage: "square.and.arrow.up") { app.share(all[n], day, films) }.disabled(films.making != nil)
-                    if all.count > 1 { Button("Take this clip off", systemImage: "minus.circle", role: .destructive) { app.edit(day) { _ = $0.remove(at: n) }; app.part = max(0, n - 1) } }
+                    if n > 0 && own { Button("Move earlier", systemImage: "arrow.left") { move(n, n - 1) } }
+                    if n < all.count - 1 && own { Button("Move later", systemImage: "arrow.right") { move(n, n + 1) } }
+                    Button(all[n].apart ? "Put back in films" : "Keep out of films", systemImage: all[n].apart ? "film" : "lock") { app.edit(spot) { $0[n].apart.toggle() } }
+                    Button("Share this clip", systemImage: "square.and.arrow.up") { app.share(all[n], app.date(spot, n), films) }.disabled(films.making != nil)
+                    if all.count > 1 { Button("Take this clip off", systemImage: "minus.circle", role: .destructive) { app.edit(spot) { _ = $0.remove(at: n) }; app.part = max(0, n - 1) } }
                 }
             }
-            Section {
-                if c.cuts != nil { Button("Use Blink's pick", systemImage: "arrow.uturn.backward") { app.part = 0; app.change(day) { $0.cuts = nil } } }
-                Button(c.hidden ? "Show this day" : "Leave this day out", systemImage: c.hidden ? "eye" : "eye.slash") { app.change(day) { $0.hidden.toggle() } }
+            if case .day(let day) = spot {
+                let c = app.choice(day)
+                Section {
+                    Button(c.note.isEmpty ? "Write a note" : "Read or change the note", systemImage: "square.and.pencil") { writing = true }
+                    if c.cuts != nil { Button("Use Blink's pick", systemImage: "arrow.uturn.backward") { app.part = 0; app.change(day) { $0.cuts = nil } } }
+                    Button(c.hidden ? "Show this day" : "Leave this day out", systemImage: c.hidden ? "eye" : "eye.slash") { app.change(day) { $0.hidden.toggle() } }
+                }
             }
         } label: { Image(systemName: "ellipsis") }.menuStyle(.button).buttonStyle(RoundButton()).accessibilityLabel("More for this day")
+        .sheet(isPresented: $writing) { if case .day(let d) = spot { NoteSheet(day: d).environmentObject(app).environment(\.look, look) } }
     }
-    private func move(_ a: Int, _ b: Int) { app.edit(day) { $0.swapAt(a, b) }; app.part = b }
+    private func move(_ a: Int, _ b: Int) { app.edit(spot) { $0.swapAt(a, b) }; app.part = b }
 }
 
-/// The editor as a sheet, for the looks that don't have it on the main screen.
+/// Words about a whole day. They stay in the diary, and never go in a film.
+struct NoteSheet: View {
+    let day: Day
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.look) private var look
+    @Environment(\.dismiss) private var dismiss
+    @State private var words = ""
+    @FocusState private var typing: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Text(day.long).font(.title3.weight(.semibold)); Spacer(); Button { dismiss() } label: { Image(systemName: "checkmark") }.buttonStyle(RoundButton()).accessibilityLabel("Done") }
+            TextEditor(text: $words).focused($typing).scrollContentBackground(.hidden).padding(10).background(look.card, in: RoundedRectangle(cornerRadius: 16)).accessibilityLabel("Note")
+            Text("Notes stay in Blink. They don't go in films.").font(.footnote).foregroundStyle(look.soft)
+        }.padding(16).foregroundStyle(look.text).background(look.bg).presentationDragIndicator(.visible)
+            .onAppear { words = app.choice(day).note; typing = words.isEmpty }
+            .onDisappear { let w = words.trimmingCharacters(in: .whitespacesAndNewlines); if w != app.choice(day).note { app.change(day) { $0.note = w } } }
+    }
+}
+/// The start of a day's note. Tapping it opens the rest.
+struct NoteLine: View {
+    let day: Day
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.look) private var look
+    @State private var open = false
+    var body: some View {
+        let n = app.choice(day).note
+        if !n.isEmpty {
+            Button { open = true } label: { Label(n.replacingOccurrences(of: "\n", with: " "), systemImage: "note.text").font(.subheadline).lineLimit(1).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain).foregroundStyle(look.soft).accessibilityLabel("Note, \(n)")
+                .sheet(isPresented: $open) { NoteSheet(day: day).environmentObject(app).environment(\.look, look) }
+        }
+    }
+}
+
+/// The editor as a sheet, for the screens that don't have it built in.
 struct DaySheet: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
     @Environment(\.dismiss) private var dismiss
-    let day: Day
+    let spot: Spot
     var body: some View {
         VStack(spacing: 14) {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) { Text(day.long).font(.title3.weight(.semibold)); if let a = app.about(day) { Text(a).font(.subheadline).foregroundStyle(look.soft).lineLimit(1) } }.frame(maxWidth: .infinity, alignment: .leading)
-                DayMenu(day: day, editing: true); Button { dismiss() } label: { Image(systemName: "checkmark") }.buttonStyle(RoundButton()).accessibilityLabel("Done")
+                VStack(alignment: .leading, spacing: 2) { Text(app.date(spot, app.part).long).font(.title3.weight(.semibold)); if let a = app.about(spot) { Text(a).font(.subheadline).foregroundStyle(look.soft).lineLimit(1) } }.frame(maxWidth: .infinity, alignment: .leading)
+                DayMenu(spot: spot, editing: true); Button { dismiss() } label: { Image(systemName: "checkmark") }.buttonStyle(RoundButton()).accessibilityLabel("Done")
             }
-            DayEditor(day: day)
+            if case .day(let d) = spot { NoteLine(day: d) }
+            DayEditor(spot: spot)
         }.padding(16).foregroundStyle(look.text).background(look.bg).presentationDetents([.large]).presentationDragIndicator(.visible)
+            .onChange(of: app.cuts(spot).isEmpty) { _, none in if none, case .project = spot { dismiss() } }
     }
 }
+extension Spot: Identifiable { var id: String { switch self { case .day(let d): d.key; case .project(let p): p } } }

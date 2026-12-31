@@ -23,13 +23,21 @@ enum Library {
         return out.mapValues { $0.sorted { $0.date < $1.date } }
     }
 
+    /// Where a clip is, if it came with a project instead of being in the camera roll.
+    static func own(_ id: String) -> URL? { id.hasPrefix(Parcel.own) ? Store.clips.appendingPathComponent(URL(fileURLWithPath: String(id.dropFirst(Parcel.own.count))).lastPathComponent) : nil }
+    private static func still(own u: URL, side: CGFloat) -> UIImage? {
+        if u.pathExtension == "jpg" { return UIImage(contentsOfFile: u.path)?.shrunk(to: side) }
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: u)); g.appliesPreferredTrackTransform = true; g.maximumSize = CGSize(width: side, height: side)
+        return (try? g.copyCGImage(at: CMTime(value: 1, timescale: 5), actualTime: nil)).map { UIImage(cgImage: $0) }
+    }
     static func asset(_ id: String) -> PHAsset? { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
     /// How big a clip is, the right way up.
-    static func shape(_ id: String) -> CGSize { asset(id).map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) } ?? .zero }
+    static func shape(_ id: String) -> CGSize { if let u = own(id) { return (still(own: u, side: 4_000)?.size) ?? .zero }; return asset(id).map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) } ?? .zero }
     static func filename(_ a: PHAsset) -> String { PHAssetResource.assetResources(for: a).first?.originalFilename ?? "" }
 
     /// A photo, or the picture Photos shows for a video.
     static func still(_ id: String, side: CGFloat, fill: Bool = false) async -> UIImage? {
+        if let u = own(id) { return await Task.detached(priority: .userInitiated) { still(own: u, side: side) }.value }
         guard let a = asset(id) else { return nil }
         if let i = await request(a, side, fill, .highQualityFormat) { return i }
         // The full picture may be in iCloud. The smaller copy kept on the phone will do if it's big enough.
@@ -48,6 +56,7 @@ enum Library {
 
     /// The video for a clip, or the moving part of a Live Photo.
     static func film(_ id: String, _ kind: Kind) async throws -> AVAsset {
+        if let u = own(id) { guard FileManager.default.fileExists(atPath: u.path) else { throw Missing.gone }; return AVURLAsset(url: u) }
         guard let a = asset(id) else { throw Missing.gone }
         return kind == .live ? try await moving(a) : try await video(a)
     }
@@ -94,6 +103,8 @@ enum Store {
     static let home = folder(URL.applicationSupportDirectory.appendingPathComponent("Blink"))
     static let films = folder(home.appendingPathComponent("Films"))
     static let music = folder(home.appendingPathComponent("Music"))
+    /// Clips that came with projects from other people.
+    static let clips = folder(home.appendingPathComponent("Clips"))
     static let scratch = folder(URL.temporaryDirectory.appendingPathComponent("Scratch"))
 
     private static func folder(_ u: URL) -> URL {
@@ -156,11 +167,20 @@ enum Exposure {
     }
 }
 
+extension UIImage {
+    func shrunk(to side: CGFloat) -> UIImage {
+        let big = max(size.width, size.height) * scale; guard big > side else { return self }
+        let k = side / big, to = CGSize(width: (size.width * scale * k).rounded(), height: (size.height * scale * k).rounded()), f = UIGraphicsImageRendererFormat(); f.scale = 1
+        return UIGraphicsImageRenderer(size: to, format: f).image { _ in draw(in: CGRect(origin: .zero, size: to)) }
+    }
+}
+
 /// Names the town a clip was filmed in, from a list inside the app.
 enum Atlas {
     private static let places: Places? = Bundle.main.url(forResource: "places", withExtension: "bin").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }.flatMap(Places.init)
-    static func name(_ i: Item) -> String? {
-        guard let la = i.lat, let lo = i.lon, let p = places?.nearest(la, lo) else { return nil }
+    static func name(_ i: Item) -> String? { i.lat.flatMap { la in i.lon.flatMap { name(la, $0) } } }
+    static func name(_ la: Double, _ lo: Double) -> String? {
+        guard let p = places?.nearest(la, lo) else { return nil }
         if p.country == Locale.current.region?.identifier { return p.name }
         return p.name + (Locale.current.localizedString(forRegionCode: p.country).map { ", " + $0 } ?? "")
     }

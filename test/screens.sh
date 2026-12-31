@@ -17,7 +17,7 @@ xcrun simctl privacy "$ID" grant photos $A; allowed "usual way" || {
 xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 if [ "$JOB" = films ]; then S=$(mktemp -d); cp "$M"/* "$S/"; grep "^2026-12" "$M/plan.txt" > "$S/plan.txt"; M=$S; fi; DAYS=$(cut -c1-10 "$M/plan.txt" | grep ^2026 | sort -u | wc -l)
 # Changes some days the way a person would.
-edit() { xcrun simctl terminate "$ID" $A 2> /dev/null; python3 test/edits.py "$D/Library/Application Support/Blink/diary.json"; cp "$D/Library/Application Support/Blink/diary.json" "$O/edited.json"; }
+edit() { xcrun simctl terminate "$ID" $A 2> /dev/null; python3 test/edits.py "$D/Library/Application Support/Blink/diary.json" "$D/Documents/old.blinkbackup"; cp "$D/Library/Application Support/Blink/diary.json" "$O/edited.json"; }
 show -seed "$M"; for i in $(seq 150); do sleep 3; [ -f "$D/Documents/seeded.txt" ] && break; done; cp "$D/Documents/seeded.txt" "$O/" || echo "never seeded"
 show -look wall; sleep 6; shot 01looking; S=$(date +%s)
 for i in $(seq 260); do sleep 5; n=$(grep -c " done$" "$D/Documents/notes.txt"); [ "$n" -ge "$DAYS" ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; cp "$D/Documents/notes.txt" "$O/"; echo "nothing was measured"; exit 1; }; done; sleep 3
@@ -36,6 +36,13 @@ show -look strip -day 2026-12-04 -tool clip; sleep 7; shot tool-two; show -look 
 show -look wall -screen edit -day 2026-12-04; sleep 7; shot wall-two; show -look tear -day 2026-12-02; sleep 7; shot tear-caption; show -look wall -day 2026-12-02; sleep 7; shot wall-caption; show -look tear -screen edit -day 2026-12-02 -tool light; sleep 7; shot tear-light
 show -look strip -day 2026-12-02 -sheet caption; sleep 8; shot sheet-caption; show -look tear -screen edit -day 2026-12-02 -sheet elsewhere; sleep 9; shot sheet-elsewhere; show -look strip -day 2026-12-02 -sheet share; sleep 14; shot sheet-share
 show -look tear -screen maker -film '{"shape":"wide","fill":false,"backdrop":"white","filter":"mono","places":true,"music":"beat.m4a","beat":true,"corner":"topRight"}' -music "$M/beat.m4a"; sleep 9; shot maker-choices
+for l in wall strip tear; do show -look $l -screen rewind -rewind 2026-12-31; sleep 9; shot $l-rewind; show -look $l -screen project; sleep 8; shot $l-project; done
+show -look strip -screen cinema -rewind 2026-12-31; sleep 6; shot cinema; show -look wall -screen rewind -rewind 2026-02-29; sleep 5; shot rewind-none; show -look tear -screen newproject; sleep 9; shot newproject; show -look strip -screen maker -preset trip; sleep 9; shot maker-trip; show -look wall -screen maker -preset best; sleep 9; shot maker-best
+cp /tmp/blink-glance/glance.json "$O/" 2> /dev/null || echo "no widget data"
+# Sends a project, then opens the file the way somebody else's iPhone would.
+show -look tear -screen project -send yes; sleep 3; shot packing; for i in $(seq 40); do sleep 3; P=$(find "$D/tmp/Scratch" -name "*.blinkproject" 2> /dev/null | head -1); [ -n "$P" ] && sleep 4 && break; done; shot sending; cp "$P" "$O/sent.blinkproject"; cp "$P" "$D/Documents/Garden.blinkproject"
+show -look tear -open "$D/Documents/Garden.blinkproject"; sleep 6; shot arrived; show -look tear -open "$D/Documents/Garden.blinkproject" -accept yes; sleep 12; shot accepted; xcrun simctl terminate "$ID" $A; cp "$D/Library/Application Support/Blink/diary.json" "$O/received.json"; ls "$D/Library/Application Support/Blink/Clips" > "$O/clips.txt"
+show -look wall -open "$D/Documents/old.blinkbackup" -accept yes; sleep 9; shot restored; xcrun simctl terminate "$ID" $A; cp "$D/Library/Application Support/Blink/diary.json" "$O/restored.json"
 fi
 film() { # film <name> <extra arguments>: makes December and waits for it
   local n=$1; shift; echo "== $n" >> "$D/Documents/notes.txt"; rm -f "$D/Library/Application Support/Blink/Films/"*; show -screen make "$@"; sleep 6; shot making-$n
@@ -49,6 +56,7 @@ if [ "$JOB" = films ]; then
   film square -look tear -from 2026-12-20 -to 2026-12-22 -film '{"shape":"square","uhd":true,"fill":false,"backdrop":"white","places":true,"corner":"topRight"}'
   film stars -look wall -from 2026-12-01 -to 2026-12-31 -film '{"stars":true,"speed":2}'
   film years -look wall -from 2025-12-30 -to 2026-01-02
+  film project -look tear -preset project; film best -look wall -preset best
 fi; cp "$D/Documents/notes.txt" "$O/"
 find "$D/Library" "$D/Documents" "$D/tmp" -type f | sed "s|$D||" | grep -v Caches/com.apple > "$O/files.txt"; for f in "$D/Library/Application Support/Blink" "$D/Library/Application Support/Blink/diary.json"; do xattr -p com.apple.metadata:com_apple_backup_excludeItem "$f" > /dev/null 2>&1 && echo "not backed up: $f" >> "$O/files.txt"; done
 for f in $(ls ~/Library/Logs/DiagnosticReports 2> /dev/null | grep -i blink | head -3); do cp ~/Library/Logs/DiagnosticReports/$f "$O/crash-$f.txt"; done

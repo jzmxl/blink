@@ -67,6 +67,13 @@ if "beat" in part and (f := whole("beat", 1920, 1080)):
     p = picture(f, 4.0).astype(int)[300:900]; check("black and white has no colour", abs(p[..., 0] - p[..., 2]).max() < 14, abs(p[..., 0] - p[..., 2]).max())
 if "square" in part and (f := whole("square", 2160, 2160, "hevc")): p = picture(f, 0.5); check("white shows behind pictures that don't fit", p[20:60, 20:60].min() > 245 or p[1000:1100, 10:40].min() > 245, (p[20:60, 20:60].min(), p[1000:1100, 10:40].min()))
 if "stars" in part: check("only big moments, twice as fast", part["stars"] == [("2026-12-02-0", 15), ("2026-12-04-0", 15)], part["stars"]); whole("stars", 1080, 1920)
+if "project" in part: check("a project plays in its own order", [x[:10] for x, _ in part["project"]] == [f"2026-12-{x}" for x in ("07", "02", "13", "10", "01", "15", "16", "17")] and part["project"][2][1] == 60, part["project"]); whole("project", 1080, 1920)
+if "best" in part: check("a year in a minute", len(part["best"]) == 60 and len({x[:7] for x, _ in part["best"]}) == 12 and any(x.startswith("2026-12-02") for x, _ in part["best"]), part["best"]); whole("best", 1080, 1920)
 if "years" in part: check("a film across New Year", [d[:10] for d, _ in part["years"]] == ["2025-12-31", "2026-01-01", "2026-01-02"], part["years"]); whole("years", 1080, 1920)
+if os.path.exists(f"{O}/received.json"):
+    r = json.load(open(f"{O}/received.json")); q = r["projects"][-1]; names = open(f"{O}/clips.txt").read().split(); ids = [x["cut"]["pick"]["id"] for x in q["entries"]]
+    check("a sent project arrives whole", len(r["projects"]) == 2 and q["name"] == "Garden" and len(ids) == 8 and all(i.startswith("own:") and i[4:] in names for i in ids) and len(names) == 8, (q, names)); print(f"     sent file: {os.path.getsize(O + '/sent.blinkproject') / 1e6:.1f} MB")
+    z = json.load(open(f"{O}/restored.json")); check("a backup adds, and never replaces", z["choices"]["2026-12-31"]["note"].startswith("Last day") and not z["choices"]["2026-12-31"]["hidden"] and z["choices"]["2026-12-18"]["note"] == "From the backup" and [p["name"] for p in z["projects"]] == ["Garden", "Garden", "From the backup"], (z["choices"]["2026-12-31"], [p["name"] for p in z["projects"]]))
+if os.path.exists(f"{O}/glance.json"): g = json.load(open(f"{O}/glance.json")); check("the widget has something to show", len(g["pages"]) >= 1, len(g["pages"])); print("     widget:", [(p["day"], p["year"], p["words"], len(p["picture"])) for p in g["pages"]])
 print(open(f"{O}/files.txt").read()); print("connections:", open(f"{O}/connections.txt").read() or "none"); print("crashes:", [x for x in os.listdir(O) if x.startswith("crash")])
 sys.exit(bad > 0)

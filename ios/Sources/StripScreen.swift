@@ -15,12 +15,13 @@ struct StripScreen: View {
                         Text(app.day.long).font(.title3.weight(.semibold))
                         Text(note).font(.subheadline).foregroundStyle(look.soft)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    if !reel.playing { DayMenu(day: app.day, editing: true) }
+                    if !reel.playing { DayMenu(spot: .day(app.day), editing: true) }
                     Button { if reel.playing { reel.stop() } else { app.playFromHere() } } label: { Image(systemName: reel.playing ? "stop.fill" : "play.fill") }.buttonStyle(RoundButton()).accessibilityLabel(reel.playing ? "Stop" : "Play from here")
                 }
                 if reel.playing { ReelView(reel: reel).frame(minHeight: 200, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: 20)) }
                 else {
-                    DayEditor(day: app.day)
+                    NoteLine(day: app.day)
+                    DayEditor(spot: .day(app.day))
                     HStack(spacing: 10) {
                         Button("Day before") { go(-1) }.buttonStyle(MainButton(quiet: true)).disabled(app.step(-1) == nil)
                         Button(empty ? "Next day" : app.step(1) == nil ? "Keep" : "Keep, next day") { if !empty { app.change(app.day) { $0.checked = true } }; Tap.big(); go(1) }.buttonStyle(MainButton()).disabled(empty && app.step(1) == nil)

@@ -85,6 +85,7 @@ struct FilmsScreen: View {
     @EnvironmentObject private var films: Films
     @Environment(\.look) private var look
     @State private var choosing = false
+    @State private var preset: Ready?
     @State private var watching: Films.Film?
     @State private var sharing: Films.Film?
     @State private var saving: Films.Film?
@@ -96,27 +97,64 @@ struct FilmsScreen: View {
                 Text("Films").font(.title.weight(.semibold)).frame(minHeight: 44)
                 if let m = films.making, !m.handOver { Progressing(making: m) }
                 else { Button("Make a film") { app.reel.stop(); choosing = true }.buttonStyle(MainButton()).disabled(films.making != nil) }
+                ready
                 if films.list.isEmpty {
                     if films.making == nil { Text("A year, a month or a trip, a second at a time. Choose the shape, the music and how it looks.").foregroundStyle(look.soft) }
                 } else {
+                    Text("Your films").font(.title3.weight(.semibold)).padding(.top, 6)
                     VStack(spacing: 0) { ForEach(films.list) { f in FilmRow(film: f, watch: { watching = f }, share: { sharing = f }, save: { saving = f }, delete: { deleting = f }); if f != films.list.last { Divider() } } }.padding(.horizontal, 14).background(look.card, in: RoundedRectangle(cornerRadius: 20))
                     Text("Films stay inside Blink and out of iPhone backups. If you delete Blink, they go too.").font(.footnote).foregroundStyle(look.soft)
                 }
             }.padding(16)
         }.foregroundStyle(look.text).background(look.bg).coveredClock(look.bg)
         .sheet(isPresented: $choosing) { FilmChooser().environmentObject(app).environmentObject(films).environment(\.look, look) }
+        .sheet(item: $preset) { FilmChooser(preset: $0.range).environmentObject(app).environmentObject(films).environment(\.look, look) }
         .fullScreenCover(item: $watching) { Watch(film: $0) }
         .sheet(item: $sharing) { f in ShareSheet(url: f.url) }
         .confirmationDialog("Save to Photos?", isPresented: asked($saving), titleVisibility: .visible) { Button("Save to Photos") { if let f = saving { Task { await films.saveToPhotos(f) } } } } message: { Text("If you use iCloud Photos, your iPhone will upload the film to iCloud once it's there.") }
         .confirmationDialog("Delete this film?", isPresented: asked($deleting), titleVisibility: .visible) { Button("Delete film", role: .destructive) { if let f = deleting { films.delete(f) } } } message: { Text("Your photos and videos aren't touched. You can make the film again.") }
         .alert(films.note ?? "", isPresented: Binding { films.note != nil } set: { if !$0 { films.note = nil } }) { Button("OK") {} }
-        .onAppear { if Trial.value("screen") == "maker" { choosing = true } else if Trial.value("screen") == "make" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { app.make(FilmRange.trial(app), films) } } }
+        .onAppear { if Trial.value("screen") == "maker" { if let p = Trial.value("preset") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { preset = p == "trip" ? app.trips.first.map { Ready(range: .dates($0.first, $0.last), title: "", about: "", face: nil) } : Ready(range: .best(app.year), title: "", about: "", face: nil) } } else { choosing = true } } else if Trial.value("screen") == "make" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { app.make(FilmRange.trial(app), films) } } }
+    }
+    /// Films that only need a yes: the best of the year, and each trip away.
+    private struct Ready: Identifiable { var range: FilmRange, title: String, about: String, face: Cut?; var id: FilmRange { range } }
+    private var suggestions: [Ready] {
+        var out: [Ready] = []; let y = app.year, now = Day(Date()), star = app.filled.max { score($0) < score($1) }.flatMap { app.cuts($0).first }
+        // Around New Year, the whole year comes first.
+        if app.filled.count > 1, (now.month == 12 && now.day > 25 && now.year == y) || (now.month == 1 && now.year == y + 1) { out.append(Ready(range: .year(y), title: "All of \(y)", about: count(app.filled.count, "day"), face: star)) }
+        if app.filled.count > 90 { out.append(Ready(range: .best(y), title: "\(y) in a minute", about: "The best 60 clips", face: app.cuts(app.filled[app.filled.count / 2]).first)) }
+        for t in app.trips.prefix(20) {
+            let days = app.days(in: .dates(t.first, t.last)); guard let best = days.max(by: { score($0) < score($1) }), let c = app.cuts(best).first else { continue }
+            let same = t.first.month == t.last.month && t.first.year == t.last.year
+            out.append(Ready(range: .dates(t.first, t.last), title: app.tripName(t), about: (same ? "\(t.first.day)" : t.first.noon.formatted(.dateTime.day().month(.abbreviated))) + " to " + t.last.short, face: c))
+        }
+        return out
+    }
+    private func score(_ d: Day) -> Double { app.diary.found[d.key]?.picks.first?.score ?? 0 }
+    @ViewBuilder private var ready: some View {
+        let list = suggestions
+        if !list.isEmpty {
+            Text("Ready to make").font(.title3.weight(.semibold)).padding(.top, 6)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(list) { r in
+                        Button { app.reel.stop(); preset = r } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Group { if let c = r.face { Still(cut: c, side: 500) } else { look.raised } }.frame(width: 156, height: 156).clipShape(RoundedRectangle(cornerRadius: 18))
+                                Text(r.title).font(.headline).lineLimit(2).multilineTextAlignment(.leading); Text(r.about).font(.subheadline).foregroundStyle(look.soft).lineLimit(1)
+                            }.frame(width: 156, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+                    }
+                }.padding(.horizontal, 16)
+            }.frame(height: 236).padding(.horizontal, -16)
+        }
     }
     private func asked(_ b: Binding<Films.Film?>) -> Binding<Bool> { Binding { b.wrappedValue != nil } set: { if !$0 { b.wrappedValue = nil } } }
 }
 extension FilmRange {
     /// Lets the automatic checks film a few days instead of a year.
     @MainActor static func trial(_ app: AppModel) -> FilmRange {
+        if Trial.value("preset") == "project", let p = app.diary.projects.last { return .project(p.id) }; if Trial.value("preset") == "best" { return .best(app.year) }
         if let a = Trial.value("from").flatMap(Day.init(key:)), let b = Trial.value("to").flatMap(Day.init(key:)) { return .dates(a, b) }
         return .month(app.year, app.filled.last?.month ?? 12)
     }

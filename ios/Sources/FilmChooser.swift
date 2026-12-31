@@ -16,19 +16,28 @@ struct FilmChooser: View {
     /// How fast the music is, or nothing if it has no clear beat.
     @State private var tempo: Int?
     @State private var listening = false
+    /// A film that already knows its days: a trip, a project, or the best of a year.
+    private let preset: FilmRange?
+    init(preset: FilmRange? = nil) {
+        self.preset = preset
+        if case .dates(let a, let b)? = preset { _span = State(initialValue: .dates); _from = State(initialValue: a.noon); _to = State(initialValue: b.noon) }
+    }
+    /// These choose their own clips, so there are no days to pick.
+    private var fixed: Bool { switch preset { case .best?, .project?: true; default: false } }
 
     private var range: FilmRange {
-        switch span { case .year: .year(app.year); case .month: .month(app.year, month); case .dates: .dates(Day(from), Day(to)) }
+        if fixed, let preset { return preset }
+        return switch span { case .year: .year(app.year); case .month: .month(app.year, month); case .dates: .dates(Day(from), Day(to)) }
     }
 
     var body: some View {
         let list = app.segments(in: range, stars: app.film.stars)
         VStack(spacing: 0) {
-            HStack { Text("Make a film").font(.title3.weight(.semibold)); Spacer(); Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).accessibilityLabel("Close") }.padding([.horizontal, .top], 16).padding(.bottom, 8)
+            HStack { Text(preset == nil ? "Make a film" : app.name(range)).font(.title3.weight(.semibold)).lineLimit(1); Spacer(); Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).accessibilityLabel("Close") }.padding([.horizontal, .top], 16).padding(.bottom, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     SampleFrame(segment: sample(list))
-                    part("Days") { days }
+                    if !fixed { part("Days") { days } } else if case .project? = preset { card { Toggle("Only big moments", isOn: $app.film.stars).frame(minHeight: 50) } }
                     part("Picture") { picture(sample(list)) }
                     part("Speed and sound") { sound }
                     part("Words") { words }
@@ -43,7 +52,7 @@ struct FilmChooser: View {
         .fileImporter(isPresented: $bringing, allowedContentTypes: [.audio]) { r in if case .success(let u) = r { bring(u) } }
         .onAppear {
             month = app.day.month
-            if let last = app.items.keys.max() { to = last.noon; from = max(app.items.keys.min() ?? last, Day(last.year, last.month, 1)).noon }
+            if preset == nil, let last = app.items.keys.max() { to = last.noon; from = max(app.items.keys.min() ?? last, Day(last.year, last.month, 1)).noon }
         }
         .task(id: app.film.music) { await listen() }
     }
