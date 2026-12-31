@@ -100,11 +100,12 @@ enum Rules {
     }
 
     static func quality(_ s: Sample, sharpest: Double) -> Double {
-        let sharp = sharpest > 0 ? 0.7 * s.sharp / sharpest + 0.3 * s.sharp : 0
+        // Sharp enough is sharp enough. Otherwise grass and gravel, which are all edges, would always beat somebody's face.
+        let sharp = sharpest > 0 ? 0.4 * min(1, s.sharp / (sharpest * 0.5)) + 0.3 * min(1, s.sharp / 0.3) : 0
         let dark = max(0, 0.22 - s.light) / 0.22, bright = max(0, s.light - 0.86) / 0.14
         // A little movement is alive. A lot is somebody waving the phone about.
         let moving = s.change < 0.25 ? 0.3 * min(1, s.change / 0.05) : 0.3 - min(1, (s.change - 0.25) / 0.25) * 0.8
-        return sharp + moving + 0.6 * min(1, s.faces) + 0.5 * s.beauty - 0.7 * dark - 0.4 * bright
+        return sharp + moving + 0.8 * min(1, s.faces) + 0.5 * s.beauty - 0.7 * dark - 0.4 * bright
     }
 
     /// The best place for the second to start, and how good it is.

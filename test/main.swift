@@ -36,6 +36,8 @@ func clip(_ n: Int, _ f: (Double) -> Sample) -> [Sample] { (0..<n).map { f(Doubl
 let blurred = clip(13) { Sample(at: $0, sharp: (3.0...4.5).contains($0) ? 0.6 : 0.05, light: 0.5, change: 0.06) }
 var b = Rules.bestSecond(blurred, seconds: 6); check("finds the sharp part", (2.9...3.6).contains(b.start), b)
 b = Rules.bestSecond(clip(13) { Sample(at: $0, sharp: 0.5, light: 0.5, change: 0.06, faces: $0 >= 2 && $0 <= 3 ? 0.9 : 0) }, seconds: 6); check("finds the face", (1.9...2.1).contains(b.start), b)
+b = Rules.bestSecond(clip(13) { $0 < 3 ? Sample(at: $0, sharp: 1, light: 0.5, change: 0.1) : Sample(at: $0, sharp: 0.25, light: 0.6, change: 0.02, faces: 0.6) }, seconds: 6); check("a face beats sharp grass", b.start >= 3, b)
+b = Rules.bestSecond(clip(13) { $0 < 3 ? Sample(at: $0, sharp: 0.02, light: 0.5, change: 0.06, faces: 0.4) : Sample(at: $0, sharp: 0.5, light: 0.5, change: 0.06, faces: 0.4) }, seconds: 6); check("a sharp face beats a blurred one", b.start >= 3, b)
 b = Rules.bestSecond(clip(13) { Sample(at: $0, sharp: 0.5, light: 0.5, change: $0 < 4 ? 0.6 : 0.06) }, seconds: 6); check("avoids the phone being waved about", b.start >= 4, b)
 b = Rules.bestSecond(clip(13) { Sample(at: $0, sharp: 0.5, light: 0.5, change: 0.06) }, seconds: 6); check("doesn't start as the button is pressed", b.start >= 0.4 && b.start <= 4.6, b)
 b = Rules.bestSecond(clip(13) { Sample(at: $0, sharp: 0.5, light: $0 < 3 ? 0.03 : 0.5, change: 0.06) }, seconds: 6); check("avoids the dark", b.start >= 3, b)

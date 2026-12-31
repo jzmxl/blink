@@ -132,7 +132,7 @@ final class FilmMaker: @unchecked Sendable {
         func placed(_ k: CGFloat) -> CIImage { i.transformed(by: CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: (size.width - e.width * k) / 2, y: (size.height - e.height * k) / 2))) }
         // Video counts down from the top, Core Image counts up from the bottom.
         let r = Rules.filled(e.width, e.height, into: size.width, size.height, focus: focus)
-        let full = i.transformed(by: CGAffineTransform(scaleX: big, y: big).concatenating(CGAffineTransform(translationX: r.x, y: size.height - r.y - r.h))).cropped(to: box)
+        let full = i.clampedToExtent().transformed(by: CGAffineTransform(scaleX: big, y: big).concatenating(CGAffineTransform(translationX: r.x, y: size.height - r.y - r.h))).cropped(to: box)
         if options.fill || big / whole < 1.02 { return full }
         let soft = full.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 46]).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.7]).applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.9]).cropped(to: box)
         return placed(whole).composited(over: soft)
@@ -251,7 +251,9 @@ private final class Clip: Source, @unchecked Sendable {
         init(_ film: AVAsset, _ tracks: [AVAssetTrack], _ start: Double) async throws {
             self.start = start; reader = try AVAssetReader(asset: film)
             let pixels: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600), duration: CMTime(seconds: Rules.second + 0.1, preferredTimescale: 600))
+            // Asking for anything past the end makes iOS refuse the whole clip.
+            let ends = min(try await film.load(.duration).seconds, try await tracks[0].load(.timeRange).end.seconds), much = max(0.03, min(Rules.second + 0.1, ends - start - 0.002))
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 6_000), duration: CMTime(seconds: much, preferredTimescale: 6_000))
             // This turns the picture the right way up, evens out the frame rate, and brings HDR down to ordinary colour.
             if let c = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: film), c.renderSize.width > 0 {
                 c.frameDuration = CMTime(value: 1, timescale: CMTimeScale(FilmMaker.frames))
@@ -326,11 +328,11 @@ enum DateLabel {
         case .wall:
             let t = text(d.noon.formatted(.dateTime.day().month(.wide)), .systemFont(ofSize: 48 * k, weight: .semibold), .white), s = t.size(), h = s.height + 26 * k
             let r = CGRect(x: edge, y: size.height - edge - h, width: s.width + 60 * k, height: h)
-            patch(r, h / 2, UIColor.black.withAlphaComponent(0.5)); t.draw(at: CGPoint(x: r.minX + 30 * k, y: r.midY - s.height / 2))
+            patch(r, h / 2, UIColor.black.withAlphaComponent(0.86)); t.draw(at: CGPoint(x: r.minX + 30 * k, y: r.midY - s.height / 2))
         case .strip:
             let t = text(d.noon.formatted(.dateTime.weekday(.wide)), .systemFont(ofSize: 36 * k, weight: .medium), UIColor(look.accent)), n = text(d.noon.formatted(.dateTime.day().month(.wide)), .systemFont(ofSize: 64 * k, weight: .bold, width: .condensed), .white)
             let a = t.size(), b = n.size(), r = CGRect(x: edge, y: size.height - edge - a.height - b.height - 32 * k, width: max(a.width, b.width) + 52 * k, height: a.height + b.height + 32 * k)
-            patch(r, 22 * k, UIColor(look.bg).withAlphaComponent(0.82)); t.draw(at: CGPoint(x: r.minX + 26 * k, y: r.minY + 16 * k)); n.draw(at: CGPoint(x: r.minX + 26 * k, y: r.minY + 14 * k + a.height))
+            patch(r, 22 * k, UIColor(look.bg).withAlphaComponent(0.93)); t.draw(at: CGPoint(x: r.minX + 26 * k, y: r.minY + 16 * k)); n.draw(at: CGPoint(x: r.minX + 26 * k, y: r.minY + 14 * k + a.height))
         case .tear:
             let page = CGRect(x: edge, y: size.height - edge - 190 * k, width: 170 * k, height: 190 * k)
             c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: 2 * k), blur: 14 * k, color: UIColor.black.withAlphaComponent(0.45).cgColor); UIColor.white.setFill(); let shape = UIBezierPath(roundedRect: page, cornerRadius: 16 * k); shape.fill(); c.restoreGState()
