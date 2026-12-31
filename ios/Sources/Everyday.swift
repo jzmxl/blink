@@ -94,8 +94,12 @@ extension AppModel {
             for n in 0..<8 {
                 if Task.isCancelled { return }
                 let d = today.moved(n); guard let then = anniversaries(d).first(where: { $0.year < d.year }), let c = cuts(then).first, let i = await Pictures.shared.opening(c.pick, 700) else { continue }
-                let lit = await Exposure.picture(i, c.light), size = CGSize(width: 680, height: 680), r = Rules.framed(lit.size.width, lit.size.height, into: 680, 680, { var x = c; x.turn = 0; x.flip = false; return x }()), f = UIGraphicsImageRendererFormat(); f.scale = 1
-                let j = UIGraphicsImageRenderer(size: size, format: f).jpegData(withCompressionQuality: 0.75) { _ in lit.draw(in: CGRect(x: r.x, y: r.y, width: r.w, height: r.h)) }
+                let lit = await Exposure.picture(i, c.light), size = CGSize(width: 680, height: 680), r = Rules.framed(lit.size.width, lit.size.height, into: 680, 680, c), f = UIGraphicsImageRendererFormat(); f.scale = 1
+                let own = c.turn % 2 != 0 ? CGSize(width: r.h, height: r.w) : CGSize(width: r.w, height: r.h)
+                let j = UIGraphicsImageRenderer(size: size, format: f).jpegData(withCompressionQuality: 0.75) { x in
+                    x.cgContext.translateBy(x: r.x + r.w / 2, y: r.y + r.h / 2); x.cgContext.concatenate(c.stance)
+                    lit.draw(in: CGRect(x: -own.width / 2, y: -own.height / 2, width: own.width, height: own.height))
+                }
                 out.append(Glance.Page(day: d.key, year: then.year, ago: d.year - then.year, words: about(then) ?? "", picture: j))
             }
             let g = Glance(look: look.rawValue, pages: out); if g != Glance.read() { g.write(); WidgetCenter.shared.reloadAllTimelines() }

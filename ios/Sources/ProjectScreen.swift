@@ -160,7 +160,7 @@ enum Packer {
         var x = c
         if c.pick.kind == .photo {
             guard let j = await Library.still(c.pick.id, side: 2_400)?.upright.jpegData(compressionQuality: 0.88) else { return nil }
-            let u = Store.scratch.appendingPathComponent(UUID().uuidString + ".jpg"); return (try? j.write(to: u)).map { (u, x) }
+            let u = Store.scratch.appendingPathComponent(UUID().uuidString + ".jpg"); do { try j.write(to: u); return (u, x) } catch { return nil }
         }
         guard let film = try? await Library.film(c.pick.id, c.pick.kind), let whole = try? await film.load(.duration).seconds, whole > 0 else { return nil }
         let from = max(0, c.pick.start - 1), to = min(whole, c.pick.start + c.span + 1); guard to - from > 0.05 else { return nil }
