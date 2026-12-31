@@ -132,7 +132,8 @@ final class FilmMaker: @unchecked Sendable {
         func placed(_ k: CGFloat) -> CIImage { i.transformed(by: CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: (size.width - e.width * k) / 2, y: (size.height - e.height * k) / 2))) }
         // Video counts down from the top, Core Image counts up from the bottom.
         let r = Rules.filled(e.width, e.height, into: size.width, size.height, focus: focus)
-        let full = i.clampedToExtent().transformed(by: CGAffineTransform(scaleX: big, y: big).concatenating(CGAffineTransform(translationX: r.x, y: size.height - r.y - r.h))).cropped(to: box)
+        // The outermost pixels can be half empty, which shows as a thin grey line, so stretch the ones just inside instead.
+        let full = i.cropped(to: e.insetBy(dx: 1, dy: 1).integral).clampedToExtent().transformed(by: CGAffineTransform(scaleX: big, y: big).concatenating(CGAffineTransform(translationX: r.x, y: size.height - r.y - r.h))).cropped(to: box)
         if options.fill || big / whole < 1.02 { return full }
         let soft = full.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 46]).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.7]).applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.9]).cropped(to: box)
         return placed(whole).composited(over: soft)
