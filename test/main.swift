@@ -132,6 +132,49 @@ fo.uhd = true; check("4K square", fo.pixels == (2160, 2160)); check("HD upright"
 check("dates work whichever way round they're chosen", FilmRange.dates(Day(2026, 3, 4), Day(2025, 12, 30)).has(Day(2026, 1, 1)) && !FilmRange.dates(Day(2025, 12, 30), Day(2026, 3, 4)).has(Day(2026, 3, 5)))
 check("a month is one month of one year", FilmRange.month(2026, 2).has(Day(2026, 2, 28)) && !FilmRange.month(2026, 2).has(Day(2025, 2, 28)))
 
+// Trips
+check("days are counted properly", Day(1970, 1, 1).number == 0 && Day(2026, 3, 1).number - Day(2026, 2, 28).number == 1 && Day(2024, 3, 1).number - Day(2024, 2, 28).number == 2 && Day(2027, 1, 1).number - Day(2026, 1, 1).number == 365)
+let nott = (lat: 52.954, lon: -1.15), dub = (lat: 25.2, lon: 55.27), lond = (lat: 51.5, lon: -0.12), derb = (lat: 52.92, lon: -1.47)
+var spots: [Day: [Trips.Spot]] = [:]; for (n, x) in Day.all(in: 2026).enumerated() where n % 3 != 1 { spots[x] = [nott, nott, derb] }
+check("staying at home is not a trip", Trips.find(spots).isEmpty)
+for n in 1...13 { spots[Day(2026, 6, n)] = [dub] }; spots[Day(2026, 6, 5)] = nil; spots[Day(2026, 6, 6)] = nil; spots[Day(2026, 9, 9)] = [lond]; spots[Day(2026, 10, 3)] = [lond]; spots[Day(2026, 10, 4)] = [lond, nott, lond]
+let away = Trips.find(spots); check("finds a holiday and a weekend, newest first", away.count == 2 && away.first?.first == Day(2026, 10, 3) && away.first?.days == 2 && away.last?.first == Day(2026, 6, 1) && away.last?.last == Day(2026, 6, 13) && abs((away.last?.lat ?? 0) - 25.2) < 0.01, away)
+for x in Day.all(in: 2027) { spots[x] = [lond] }; check("moving house isn't one long trip", Trips.find(spots).allSatisfy { $0.days < 20 }, Trips.find(spots)); check("no places at all is fine", Trips.find([:]).isEmpty && Trips.find([d: []]).isEmpty)
+
+// Highlights
+let long = Day.all(in: 2026).enumerated().map { n, x in var c = Cut(Pick(id: "\(n)", kind: .video, start: 0, seconds: 5, score: Double((n * 37) % 101) / 50)); c.star = n == 200 || n == 7; return Segment(day: x, cut: c) }, sixty = Rules.highlights(long, most: 60)
+check("a year in a minute", sixty.count == 60 && sixty.map(\.day) == sixty.map(\.day).sorted() && Set(sixty.map(\.day.month)).count == 12); check("it keeps the big moments", sixty.filter(\.cut.star).count == 2); check("a short year is used whole", Rules.highlights(Array(long.prefix(20)), most: 60).count == 20)
+
+// Projects
+var pro = Project(name: "Garden"); pro.entries = [.init(cut: Cut(pv), date: Date(timeIntervalSince1970: 500)), .init(cut: Cut(pl), date: Date(timeIntervalSince1970: 10)), .init(cut: Cut(pp), date: Date(timeIntervalSince1970: 10))]; pro.settle(); check("a project goes in date order", pro.entries.map(\.cut.pick.id) == ["l", "p", "v"])
+pro.dated = false; pro.entries.swapAt(0, 2); pro.settle(); check("or in your own", pro.entries.map(\.cut.pick.id) == ["v", "p", "l"]); check("a deleted clip is left out of its film", pro.segments(alive: ["v", "l"]).map(\.pick.id) == ["v", "l"] && Set(pro.segments(alive: ["v", "l"]).map(\.id)).count == 2)
+
+// Backups
+var mine = Diary(); let roll = Dictionary(uniqueKeysWithValues: mixed.map { ($0.id, $0) })
+mine.change(d) { $0.cuts = [Cut(pv), Cut(pp)]; $0.note = "Rain" }; mine.change(e) { $0.hidden = true }; mine.projects = [pro]
+let kept = try! JSONDecoder().decode(Backup.self, from: JSONEncoder().encode(mine.backup(roll)))
+var fresh = Diary(); let got = fresh.add(kept, roll); check("restoring onto an empty app brings everything back", fresh.choices == mine.choices && fresh.projects == mine.projects && got.days == 2 && got.projects == 1 && got.lost == 0, got)
+let again = fresh.add(kept, roll); check("restoring twice changes nothing", again.days == 0 && again.projects == 0 && fresh.choices == mine.choices)
+let moved = Dictionary(uniqueKeysWithValues: mixed.map { i in var x = i; x.id = "new-" + i.id; return (x.id, x) }); var phone = Diary(); let onto = phone.add(kept, moved); check("a new iPhone finds the same photos", phone.choices[d.key]?.cuts?.map(\.pick.id) == ["new-v", "new-p"] && phone.projects[0].entries[0].cut.pick.id == "new-v" && onto.lost == 0, (phone, onto))
+var settled = Diary(); settled.change(d) { $0.cuts = [Cut(pl)] }; _ = settled.add(kept, roll); check("what's already chosen stays, and the note is added", settled.choices[d.key]?.cuts?.map(\.pick.id) == ["l"] && settled.choices[d.key]?.note == "Rain" && settled.choices[e.key]?.hidden == true)
+var bare = Diary(); check("clips that aren't on this iPhone are counted", bare.add(kept, [:]).lost == 5 && bare.cuts(d, [], alive: []).isEmpty); check("some other file isn't a backup", (try? JSONDecoder().decode(Backup.self, from: Data("{\"a\":1}".utf8))) == nil)
+
+// Sending a project
+let box = FileManager.default.temporaryDirectory.appendingPathComponent("blink-\(UUID().uuidString)"); try! FileManager.default.createDirectory(at: box, withIntermediateDirectories: true)
+func file(_ n: String, _ size: Int) -> URL { let u = box.appendingPathComponent(n); try! Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31) }).write(to: u); return u }
+do {
+    let a = file("a.mov", 2_500_000), b = file("b.jpg", 77), out = box.appendingPathComponent("Garden.blinkproject"), inside = box.appendingPathComponent("in"); try! FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+    try! Parcel.write(pro, [("v", a), ("p", b)], to: out); let p = try! Parcel.read(out, into: inside), ids = p.entries.map(\.cut.pick.id)
+    check("a project arrives with its clips", p.name == "Garden" && ids.count == 2 && ids.allSatisfy { $0.hasPrefix(Parcel.own) } && p.id != pro.id, ids)
+    check("the clips are the same, byte for byte", (try? Data(contentsOf: inside.appendingPathComponent(String(ids[0].dropFirst(4))))) == (try? Data(contentsOf: a)) && (try? Data(contentsOf: inside.appendingPathComponent(String(ids[1].dropFirst(4)))))?.count == 77)
+    let whole = try! Data(contentsOf: out), files = { (try? FileManager.default.contentsOfDirectory(atPath: inside.path).count) ?? 0 }, had = files(); var ok = true
+    for bad in [Data(), Data("hello there".utf8), whole.prefix(9), whole.prefix(200), whole.prefix(whole.count - 5), whole + Data([1]), Data("BLINK1".utf8) + Data([255, 255, 255, 255]) + whole.suffix(50)] { let u = box.appendingPathComponent("bad"); try! Data(bad).write(to: u); if (try? Parcel.read(u, into: inside)) != nil { ok = false } }
+    check("a broken file is refused and leaves nothing behind", ok && files() == had, (files(), had))
+    let l = Parcel.Label(project: pro, files: [.init(id: "../../x", type: "../sh", size: 3)]), j = try! JSONEncoder().encode(l); var n = UInt32(j.count).littleEndian
+    let u = box.appendingPathComponent("nasty"); try! (Parcel.mark + Data(bytes: &n, count: 4) + j + Data([1, 2, 3])).write(to: u); check("a file can't choose where it's written", (try? Parcel.read(u, into: inside)) == nil && files() == had)
+}
+try? FileManager.default.removeItem(at: box)
+
 // Places
 if CommandLine.arguments.count > 1, let places = Places(try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) {
     for (n, c, a, o) in [("Nottingham", "GB", 52.9540, -1.1500), ("Arnold", "GB", 53.0050, -1.1270), ("London", "GB", 51.5080, -0.1280), ("Dubai", "AE", 25.2048, 55.2708), ("Derby", "GB", 52.9220, -1.4760), ("Manchester", "GB", 53.4800, -2.2430), ("Monastir", "TN", 35.7770, 10.8260), ("Auckland", "NZ", -36.8500, 174.7600), ("New York City", "US", 40.7130, -74.0060)] {

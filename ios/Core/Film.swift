@@ -39,11 +39,15 @@ extension KeyedDecodingContainer {
 /// Which days go in a film.
 enum FilmRange: Hashable {
     case year(Int), month(Int, Int), dates(Day, Day)
+    /// The best minute of a year.
+    case best(Int)
+    case project(String)
     func has(_ d: Day) -> Bool {
         switch self {
-        case .year(let y): d.year == y
+        case .year(let y), .best(let y): d.year == y
         case .month(let y, let m): d.year == y && d.month == m
         case .dates(let a, let b): d >= min(a, b) && d <= max(a, b)
+        case .project: false
         }
     }
 }

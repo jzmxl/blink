@@ -63,12 +63,13 @@ struct Segment: Hashable, Identifiable { var day: Day, cut: Cut, n = 0, place: S
 
 /// Everything the app has worked out, and everything the person has chosen.
 struct Diary: Codable {
-    var found: [String: DayFound] = [:], choices: [String: Choice] = [:]
+    var found: [String: DayFound] = [:], choices: [String: Choice] = [:], projects: [Project] = []
 
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         choices = try c.decodeIfPresent([String: Choice].self, forKey: .choices) ?? [:]
+        projects = try c.decodeIfPresent([Project].self, forKey: .projects) ?? []
         // The worked-out part can always be worked out again, so a bad copy of it never costs anybody their choices.
         found = (try? c.decodeIfPresent([String: DayFound].self, forKey: .found)) ?? [:]
     }
