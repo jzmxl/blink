@@ -16,7 +16,7 @@ xcrun simctl privacy "$ID" grant photos $A; allowed "usual way" || {
 xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 show -seed "$M"; for i in $(seq 150); do sleep 3; [ -f "$D/Documents/seeded.txt" ] && break; done; cp "$D/Documents/seeded.txt" "$O/" || echo "never seeded"
 show -look wall; sleep 6; shot 01looking; S=$(date +%s)
-for i in $(seq 120); do sleep 5; n=$(python3 -c "import json,sys;print(len(json.load(open(sys.argv[1]))['found']))" "$D/Library/Application Support/Blink/diary.json" 2> /dev/null || echo 0); [ "$n" -ge 165 ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; cp "$D/Documents/notes.txt" "$O/"; tail -20 "$O/notes.txt"; echo "nothing was measured"; exit 1; }; done
+for i in $(seq 260); do sleep 5; n=$(grep -c " done$" "$D/Documents/notes.txt"); [ "$n" -ge 166 ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; cp "$D/Documents/notes.txt" "$O/"; echo "nothing was measured"; exit 1; }; done; sleep 3
 echo "measured $n days in $(($(date +%s) - S)) seconds" | tee "$O/measured.txt"; cp "$D/Library/Application Support/Blink/diary.json" "$D/Documents/notes.txt" "$O/"
 for l in wall strip tear; do
   show -look $l; sleep 7; shot $l-days; show -look $l -day 2026-12-12; sleep 7; shot $l-choices; show -look $l -day 2026-12-03; sleep 5; shot $l-nothing

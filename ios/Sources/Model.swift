@@ -83,7 +83,7 @@ import SwiftUI
                     if Task.isCancelled { group.cancelAll(); return }
                     done += 1; diary.found[d.key] = f; add(); Trial.note("\(d.key) done")
                     if done % 4 == 0 || done == total { refresh(); progress = (done, total) }
-                    if done % 20 == 0 { save() }
+                    if done % 10 == 0 { write() }
                 }
             }
             if Task.isCancelled { return }
