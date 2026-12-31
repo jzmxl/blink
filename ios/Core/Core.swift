@@ -32,7 +32,10 @@ enum Kind: Int, Codable { case photo, live, video }
 /// One thing in the camera roll.
 struct Item: Hashable {
     var id: String, kind: Kind, date: Date
-    var seconds = 0.0, favourite = false, screenshot = false, hasPlace = false
+    var seconds = 0.0, favourite = false, screenshot = false
+    /// Where it was taken, if the phone knew.
+    var lat: Double?, lon: Double?
+    var hasPlace: Bool { lat != nil }
 }
 
 /// What one frame of a clip looks like. Everything but `at` runs from 0 to 1.
@@ -44,17 +47,6 @@ struct Pick: Codable, Hashable {
     /// Where the clearest face is, across and down from the top left, from 0 to 1.
     var focus: [Double]?
 }
-
-/// What the person decided about a day.
-struct Choice: Codable, Equatable {
-    var pick: Pick?, hidden = false, checked = false
-    var isEmpty: Bool { self == Choice() }
-}
-
-/// What the app worked out about a day.
-struct DayFound: Codable { var picks: [Pick], tone: [Double]?, inCloud = 0, skipped = 0, mark: String }
-
-struct Segment: Hashable, Identifiable { var day: Day, pick: Pick; var id: String { day.key } }
 
 enum Rules {
     /// How long each day gets.
@@ -162,38 +154,6 @@ enum Rules {
     }
     static func rgb(_ h: Double, _ s: Double, _ v: Double) -> [Double] {
         [5.0, 3, 1].map { n in let k = (n + h * 6).truncatingRemainder(dividingBy: 6); return v - v * s * max(0, min(k, 4 - k, 1)) }
-    }
-}
-
-/// Everything the app has worked out, and everything the person has chosen.
-struct Diary: Codable {
-    var found: [String: DayFound] = [:], choices: [String: Choice] = [:]
-
-    init() {}
-    init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: CodingKeys.self)
-        choices = try c.decodeIfPresent([String: Choice].self, forKey: .choices) ?? [:]
-        // The worked-out part can always be worked out again, so a bad copy of it never costs anybody their choices.
-        found = (try? c.decodeIfPresent([String: DayFound].self, forKey: .found)) ?? [:]
-    }
-
-    /// The second to use for a day, or nothing if it's hidden or empty. Skips clips that have since been deleted.
-    func pick(_ day: Day, _ items: [Item]) -> Pick? {
-        let c = choices[day.key]; if c?.hidden == true { return nil }
-        let here = Set(items.map(\.id))
-        if let p = c?.pick, here.contains(p.id) { return p }
-        if let f = found[day.key] {
-            if let p = f.picks.first(where: { here.contains($0.id) }) { return p }
-            // It has been looked at, and there was nothing fit to use.
-            if !f.picks.isEmpty || f.inCloud + f.skipped > 0 { return nil }
-        }
-        return Rules.shortlist(items, max: 1).first.map(Rules.rough)
-    }
-    func segments(_ days: [Day], _ items: [Day: [Item]]) -> [Segment] {
-        days.sorted().compactMap { d in items[d].flatMap { pick(d, $0) }.map { Segment(day: d, pick: $0) } }
-    }
-    mutating func change(_ day: Day, _ edit: (inout Choice) -> Void) {
-        var c = choices[day.key] ?? Choice(); edit(&c); choices[day.key] = c.isEmpty ? nil : c
     }
 }
 

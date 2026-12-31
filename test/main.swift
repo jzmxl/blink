@@ -54,21 +54,74 @@ for f in [nil, [0.0, 0.0], [1.0, 1.0], [0.5, 0.5]] as [[Double]?] { for (w, h) i
 check("a pick without a face still opens", (try? JSONDecoder().decode(Pick.self, from: Data(#"{"id":"a","kind":2,"start":1,"seconds":3,"score":0}"#.utf8)))?.focus == nil)
 
 // The diary
-let d = Day(2026, 3, 4), pv = Pick(id: "v", kind: .video, start: 2, seconds: 8), pl = Pick(id: "l", kind: .live, start: 1, seconds: 3)
-var diary = Diary(); check("works before anything has been measured", diary.pick(d, mixed)?.id == "v")
-diary.found[d.key] = DayFound(picks: [pv, pl], tone: nil, mark: ""); check("uses what it measured", diary.pick(d, mixed)?.start == 2)
-diary.change(d) { $0.pick = Pick(id: "p", kind: .photo, start: 0, seconds: 0) }; check("your choice wins", diary.pick(d, mixed)?.id == "p")
-check("a deleted choice falls back", diary.pick(d, mixed.filter { $0.id != "p" })?.id == "v")
-check("so does a deleted best clip", diary.pick(d, mixed.filter { $0.id != "p" && $0.id != "v" })?.id == "l")
-check("an emptied day is empty", diary.pick(d, []) == nil)
-diary.change(d) { $0.hidden = true }; check("a hidden day is left out", diary.segments([d], [d: mixed]).isEmpty)
+let d = Day(2026, 3, 4), pv = Pick(id: "v", kind: .video, start: 2, seconds: 8), pl = Pick(id: "l", kind: .live, start: 1, seconds: 3), pp = Pick(id: "p", kind: .photo, start: 0, seconds: 0)
+let here = Set(mixed.map(\.id)); func without(_ x: String...) -> Set<String> { here.subtracting(x) }
+var diary = Diary(); func ids(_ alive: Set<String>) -> [String] { diary.cuts(d, mixed, alive: alive).map(\.pick.id) }
+check("works before anything has been measured", ids(here) == ["v"])
+diary.found[d.key] = DayFound(picks: [pv, pl], tone: nil, mark: ""); check("uses what it measured", diary.cuts(d, mixed, alive: here).first?.pick.start == 2)
+diary.change(d) { $0.cuts = [Cut(pp)] }; check("your choice wins", ids(here) == ["p"])
+check("a deleted choice falls back", ids(without("p")) == ["v"]); check("so does a deleted best clip", ids(without("p", "v")) == ["l"]); check("an emptied day is empty", ids([]) == [])
+diary.change(d) { $0.cuts = [Cut(pp), Cut(pl), Cut(pv)] }; check("several clips keep their order", ids(here) == ["p", "l", "v"]); check("deleting one leaves the others", ids(without("l")) == ["p", "v"])
+diary.change(d) { $0.cuts![1].apart = true; $0.cuts![2].star = true }
+check("a clip kept out of films stays in the day", ids(here).count == 3 && diary.segments([d], [d: mixed], alive: here).map(\.pick.id) == ["p", "v"])
+check("a film of big moments has only those", diary.segments([d], [d: mixed], alive: here, starsOnly: true).map(\.pick.id) == ["v"])
+check("two clips from one day are told apart", Set(diary.segments([d], [d: mixed], alive: here).map(\.id)).count == 2)
 let back = try! JSONDecoder().decode(Diary.self, from: JSONEncoder().encode(diary)); check("choices are kept", back.choices == diary.choices && back.found[d.key]?.picks == [pv, pl])
+diary.change(d) { $0.hidden = true }; check("a hidden day is left out", diary.segments([d], [d: mixed], alive: here).isEmpty)
 diary.change(d) { $0 = Choice() }; check("undoing everything leaves nothing behind", diary.choices.isEmpty)
+diary.change(d) { $0.cuts = [] }; check("taking the last clip off goes back to Blink's pick", diary.choices.isEmpty && ids(here) == ["v"])
 check("a damaged file keeps the choices", (try? JSONDecoder().decode(Diary.self, from: Data(#"{"found":{"x":1},"choices":{"2026-03-04":{"hidden":true,"checked":false}}}"#.utf8)))?.choices.count == 1)
-let e = Day(2026, 3, 5); var cloudy = Diary(); cloudy.found[e.key] = DayFound(picks: [], tone: nil, inCloud: 1, mark: ""); check("a day that's only in iCloud is skipped", cloudy.pick(e, [item("c", .video)]) == nil)
-check("films run in date order", diary.segments([e, d], [d: mixed, e: [item("z", .photo)]]).map(\.day) == [d, e])
-check("an empty year is not a crash", diary.segments(Day.all(in: 1999), [:]).isEmpty)
+let old = #"{"choices":{"2026-03-04":{"checked":true,"hidden":false,"pick":{"focus":[0.5,0.2],"id":"l","kind":1,"score":1.5,"seconds":3,"start":1.4}},"2026-03-05":{"checked":false,"hidden":true}},"found":{}}"#
+let opened = try? JSONDecoder().decode(Diary.self, from: Data(old.utf8)), first = opened?.choices[d.key]
+check("choices from version 1.0 open unchanged", first?.checked == true && first?.cuts?.count == 1 && first?.cuts?[0].pick.start == 1.4 && first?.cuts?[0].pick.focus == [0.5, 0.2] && first?.cuts?[0].length == 1 && opened?.choices["2026-03-05"]?.hidden == true)
+let e = Day(2026, 3, 5); var cloudy = Diary(); cloudy.found[e.key] = DayFound(picks: [], tone: nil, inCloud: 1, mark: ""); check("a day that's only in iCloud is skipped", cloudy.cuts(e, [item("c", .video)], alive: ["c"]).isEmpty)
+check("films run in date order", Diary().segments([e, d], [d: mixed, e: [item("z", .photo)]], alive: here.union(["z"])).map(\.day) == [d, e])
+check("an empty year is not a crash", Diary().segments(Day.all(in: 1999), [:], alive: []).isEmpty)
 check("a new clip changes the mark, order doesn't", Rules.mark(mixed, savedToo: false) == Rules.mark(mixed.reversed(), savedToo: false) && Rules.mark(mixed, savedToo: false) != Rules.mark(burst, savedToo: false) && Rules.mark(mixed, savedToo: false) != Rules.mark(mixed, savedToo: true))
+
+// Cuts
+var cut = Cut(pv); cut.length = 6; cut = cut.settled(); check("a longer cut still fits its clip", cut.span == 6 && cut.pick.start == 2)
+cut.length = 10; cut = cut.settled(); check("a cut can't outlast its clip", cut.span == 8 && cut.pick.start == 0, cut)
+cut = Cut(pv); cut.pick.start = 99; check("a cut can't start past the end", cut.settled().pick.start == 7); cut.pick.start = -4; check("or before the beginning", cut.settled().pick.start == 0)
+cut = Cut(Pick(id: "t", kind: .video, start: 0, seconds: 0.5)); check("a tiny clip still gets its second", cut.span == 1 && cut.settled().pick.start == 0)
+cut = Cut(pp); cut.length = 7; check("a photo can last as long as you like", cut.settled().span == 7); cut.length = 0.1; check("nothing is too short to see", cut.settled().length == 0.5)
+cut = Cut(Pick(id: "l", kind: .live, start: 1, seconds: 0)); check("an unopened Live Photo is taken as three seconds", cut.last == 2)
+cut = Cut(pv); cut.caption = "Tea"; cut.length = 2; cut.zoom = 2; let other = cut.swapped(pl); check("swapping keeps the length but not the caption", other.length == 2 && other.caption.isEmpty && other.zoom == 1 && other.pick.id == "l")
+
+// Turning and zooming
+for t in 0..<4 { for f in [false, true] { let q = Rules.unturned(Rules.turned([0.2, 0.7], t, f), t, f); check("turning \(t) \(f) and back", abs(q[0] - 0.2) < 1e-9 && abs(q[1] - 0.7) < 1e-9, q) } }
+check("the top goes to the right in one turn", Rules.turned([0.5, 0], 1, false) == [1, 0.5])
+for t in 0..<4 { for z in [1.0, 1.7, 3] { for f in [nil, [0.1, 0.1], [0.9, 0.5]] as [[Double]?] {
+    var c = Cut(pv); c.turn = t; c.zoom = z; c.flip = t == 2; c.pick.focus = f; let q = Rules.framed(1280, 720, into: 390, 300, c)
+    check("no gaps, turned \(t) zoomed \(z) \(f ?? [])", q.x <= 1e-9 && q.y <= 1e-9 && q.x + q.w >= 390 - 1e-9 && q.y + q.h >= 300 - 1e-9 && abs(q.w / q.h - (t % 2 == 0 ? 1280.0 / 720 : 720.0 / 1280)) < 1e-9, q)
+} } }
+do { let a = Rules.framed(720, 1280, into: 400, 340, { var c = Cut(pv); c.pick.focus = [0.5, 0.2]; return c }()), b = Rules.filled(720, 1280, into: 400, 340, focus: [0.5, 0.2]); check("an unedited clip looks the same as before", a == b, (a, b)) }
+do { var c = Cut(pv); c.zoom = 2; c.turn = 1; c.pick.focus = [0.5, 0.5]; let a = Rules.framed(1280, 720, into: 390, 300, c); c.pick.focus = Rules.dragged(c, 30, -20, 1280, 720, into: 390, 300); let b = Rules.framed(1280, 720, into: 390, 300, c); check("the picture follows the finger", abs(b.x - a.x - 30) < 1e-6 && abs(b.y - a.y + 20) < 1e-6, (a, b)) }
+
+// Film timing
+check("a second each is 30 frames each", Timing.frames([1, 1, 1], speed: 1) == [30, 30, 30]); check("twice as fast is half as long", Timing.frames([1, 1, 2], speed: 2) == [15, 15, 30])
+let year = Timing.frames(Array(repeating: 1, count: 365), speed: 3.5); check("a fast year adds up", year.reduce(0, +) == Int((365 / 3.5 * 30).rounded()) && year.min()! >= 8, year.reduce(0, +)); check("nothing vanishes", Timing.frames([0.01, 0.01], speed: 4).allSatisfy { $0 >= 1 })
+func ticks(_ gap: (Double) -> Double, _ secs: Double, first: Double = 0.31, noise: Float = 0.02) -> ([Float], [Double]) {
+    var x = (0..<Int(secs * 22_050)).map { _ in Float.random(in: -noise...noise) }, t = first, at: [Double] = []
+    while t < secs - 0.1 { at.append(t); for k in 0..<1_200 { x[Int(t * 22_050) + k] += Float(sin(Double(k) * 0.35) * exp(-Double(k) / 250)) * 0.7 }; t += gap(t) }
+    return (x, at)
+}
+for bpm in [72.0, 100, 128, 150] { let (x, real) = ticks({ _ in 60 / bpm }, 40), f = Beat.find(x, rate: 22_050)
+    let close = f.dropFirst(2).dropLast(2).filter { b in real.contains { abs($0 - b) < 0.035 } }.count; check("finds the beat at \(Int(bpm))", f.count > 20 && Double(close) >= 0.95 * Double(f.count - 4), (f.count, real.count, close)) }
+do { let (x, real) = ticks({ 0.5 + 0.06 * sin($0 / 9) }, 60), f = Beat.find(x, rate: 22_050); let close = f.filter { b in real.contains { abs($0 - b) < 0.05 } }.count; check("follows a song that speeds up and slows down", f.count > 90 && Double(close) > 0.9 * Double(f.count), (f.count, close)) }
+check("silence has no beat", Beat.find([Float](repeating: 0, count: 441_000), rate: 22_050).isEmpty); check("neither does a steady hiss", Beat.find((0..<661_500).map { _ in Float.random(in: -0.3...0.3) }, rate: 22_050).isEmpty); check("or a scrap of sound", Beat.find([0.1, 0.2], rate: 22_050).isEmpty)
+let pulse = (0..<14).map { 0.25 + 0.5 * Double($0) }, ends = Beat.ends(Array(repeating: 1, count: 30), beats: pulse, music: 7)
+check("cuts land on beats, song after song", ends.allSatisfy { e in let r = e.truncatingRemainder(dividingBy: 7); return pulse.contains { abs($0 - r) < 1e-9 } }, ends); check("and stay about a second apart", zip(ends, ends.dropFirst()).allSatisfy { $1 - $0 > 0.45 && $1 - $0 < 1.6 } && abs(ends.last! - 30) < 1.1, ends)
+check("short clips still get a beat each", zip(Beat.ends(Array(repeating: 0.2, count: 20), beats: pulse, music: 7), Beat.ends(Array(repeating: 0.2, count: 20), beats: pulse, music: 7).dropFirst()).allSatisfy { $1 > $0 })
+
+// Places
+if CommandLine.arguments.count > 1, let places = Places(try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) {
+    for (n, c, a, o) in [("Nottingham", "GB", 52.9540, -1.1500), ("Arnold", "GB", 53.0050, -1.1270), ("London", "GB", 51.5080, -0.1280), ("Dubai", "AE", 25.2048, 55.2708), ("Derby", "GB", 52.9220, -1.4760), ("Manchester", "GB", 53.4800, -2.2430), ("Monastir", "TN", 35.7770, 10.8260), ("Auckland", "NZ", -36.8500, 174.7600), ("New York City", "US", 40.7130, -74.0060)] {
+        let p = places.nearest(a, o); check("knows it's in \(n)", p?.name == n && p?.country == c, p as Any) }
+    check("says nothing far out at sea", places.nearest(48, -30) == nil && places.nearest(0, 0) == nil); check("the poles and the date line are safe", places.nearest(90, 0) == nil && places.nearest(-17.7, 179.99, within: 300) != nil)
+    let t = Date(); for i in 0..<2_000 { _ = places.nearest(Double(i % 60), Double(i % 170)) }; check("2,000 places are quick", Date().timeIntervalSince(t) < 2, Date().timeIntervalSince(t))
+} else { check("the place list opens", false) }
+check("a broken place list is refused", Places(Data([1, 2, 3])) == nil && Places(Data("PLC1".utf8) + Data(repeating: 255, count: 40)) == nil)
 
 // The wall
 for y in [2026, 2028] { check("a touch on the wall lands on the day drawn there, \(y)", Day.all(in: y).allSatisfy { let p = Wall.spot($0); return Wall.day(x: p.x, y: p.y, year: y) == $0 }) }
