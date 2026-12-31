@@ -35,6 +35,7 @@ struct TearScreen: View {
             }
         }
         .sheet(item: $editing) { DaySheet(day: $0).environmentObject(app).environmentObject(films).environment(\.look, look) }
+        .onAppear { if Trial.value("screen") == "edit" { editing = app.day } }
         .onChange(of: app.day) { was, now in if reel.playing && now > was { fly(was, .zero) } }
     }
     private func tear(from: CGSize) { guard let d = app.step(1) else { return }; let was = app.day; Tap.big(); pull = .zero; fly(was, from); app.day = d }

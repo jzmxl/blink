@@ -184,6 +184,7 @@ struct DayEditor: View {
             Button { now { $0.flip.toggle() } } label: { Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
             Button("Reset") { let was = found(c); now { $0.zoom = 1; $0.turn = 0; $0.flip = false; $0.pick.focus = was } }.disabled(c.zoom == 1 && c.turn == 0 && !c.flip && c.pick.focus == found(c))
         }.buttonStyle(MainButton(quiet: true)).lineLimit(1).minimumScaleFactor(0.7)
+        note("Drag the picture to move it. This is the shape your films use.")
     }
     /// Where Blink saw a face, before anybody moved the picture.
     private func found(_ c: Cut) -> [Double]? { app.diary.found.values.lazy.flatMap(\.picks).first { $0.id == c.pick.id }?.focus }
@@ -387,6 +388,6 @@ struct DaySheet: View {
                 DayMenu(day: day, editing: true); Button { dismiss() } label: { Image(systemName: "checkmark") }.buttonStyle(RoundButton()).accessibilityLabel("Done")
             }
             DayEditor(day: day)
-        }.padding(16).foregroundStyle(look.text).background(look.bg).presentationDetents([.large]).presentationDragIndicator(.visible)
+        }.padding(16).padding(.top, 6).foregroundStyle(look.text).background(look.bg).presentationDetents([.large]).presentationDragIndicator(.visible)
     }
 }

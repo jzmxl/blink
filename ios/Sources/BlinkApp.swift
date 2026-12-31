@@ -39,7 +39,7 @@ struct Root: View {
         .onChange(of: app.tab) { _, t in if t != 0 { app.reel.stop() } }
         .onAppear {
             switch Trial.value("screen") {
-            case "films", "make": app.tab = 1; case "settings": app.tab = 2
+            case "films", "make", "maker": app.tab = 1; case "settings": app.tab = 2
             case "play": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { app.playFromHere() }
             default: break
             }
