@@ -2,7 +2,7 @@
 # Fills a simulated iPhone with a pretend camera roll, then opens every screen and makes two films. screens.sh <device id> <app> <output folder>
 ID=$1; APP=$2; O=$3; A=uk.co.jzmxl.blink; M="$PWD/test/media"; mkdir -p "$O"
 xcrun simctl install "$ID" "$APP"; xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
-show() { xcrun simctl launch --terminate-running-process "$ID" $A -year 2026 "$@" > /dev/null; }
+show() { xcrun simctl launch --terminate-running-process "$ID" $A -AppleLanguages "(en-GB)" -AppleLocale en_GB -year 2026 "$@" > /dev/null; }
 shot() { xcrun simctl io "$ID" screenshot "$O/$1.png" 2> /dev/null; }
 show; sleep 12; shot 00welcome; xcrun simctl terminate "$ID" $A
 # Newer simulators don't always listen to the usual command for allowing photos, so check it worked and try other ways if not.
@@ -14,10 +14,10 @@ xcrun simctl privacy "$ID" grant photos $A; allowed "usual way" || {
   xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null; allowed "in the settings file"; } || {
   brew tap wix/brew > /dev/null 2>&1; brew install applesimutils > /dev/null 2>&1; applesimutils --byId "$ID" --bundle $A --setPermissions "photos=YES" >> "$O/access.txt" 2>&1; allowed "with applesimutils"; } || { shot 01stuck; echo "photos weren't allowed"; cat "$O/access.txt"; exit 1; }
 xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
-show -seed "$M"; for i in $(seq 60); do sleep 3; [ -f "$D/Documents/seeded.txt" ] && break; done; cp "$D/Documents/seeded.txt" "$O/" || echo "never seeded"
+show -seed "$M"; for i in $(seq 150); do sleep 3; [ -f "$D/Documents/seeded.txt" ] && break; done; cp "$D/Documents/seeded.txt" "$O/" || echo "never seeded"
 show -look wall; sleep 6; shot 01looking; S=$(date +%s)
-for i in $(seq 120); do sleep 5; n=$(python3 -c "import json,sys;print(len(json.load(open(sys.argv[1]))['found']))" "$D/Library/Application Support/Blink/diary.json" 2> /dev/null || echo 0); [ "$n" -ge 165 ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; echo "nothing was measured"; exit 1; }; done
-echo "measured $n days in $(($(date +%s) - S)) seconds" | tee "$O/measured.txt"; cp "$D/Library/Application Support/Blink/diary.json" "$O/"
+for i in $(seq 120); do sleep 5; n=$(python3 -c "import json,sys;print(len(json.load(open(sys.argv[1]))['found']))" "$D/Library/Application Support/Blink/diary.json" 2> /dev/null || echo 0); [ "$n" -ge 165 ] && break; [ $i = 24 ] && [ "$n" = 0 ] && { shot 01stuck; cp "$D/Documents/notes.txt" "$O/"; tail -20 "$O/notes.txt"; echo "nothing was measured"; exit 1; }; done
+echo "measured $n days in $(($(date +%s) - S)) seconds" | tee "$O/measured.txt"; cp "$D/Library/Application Support/Blink/diary.json" "$D/Documents/notes.txt" "$O/"
 for l in wall strip tear; do
   show -look $l; sleep 7; shot $l-days; show -look $l -day 2026-12-12; sleep 7; shot $l-choices; show -look $l -day 2026-12-03; sleep 5; shot $l-nothing
   show -look $l -screen play -day 2026-12-06; sleep 5; for k in 1 2 3; do shot $l-play$k; done

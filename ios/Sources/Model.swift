@@ -50,7 +50,9 @@ import SwiftUI
         reloading = Task {
             let found = await Task.detached(priority: .userInitiated) { Library.items() }.value
             if Task.isCancelled { return }
-            let first = !loaded; items = found; loaded = true
+            // Photos reports lots of changes that don't matter here. Starting again for each one would mean never finishing.
+            if loaded && found == items { return }
+            let first = !loaded; items = found; loaded = true; Trial.note("\(found.values.map(\.count).reduce(0, +)) items")
             if first { start() }
             refresh(); measure()
         }
@@ -79,7 +81,7 @@ import SwiftUI
                 for _ in 0..<3 { add() }
                 for await (d, f) in group {
                     if Task.isCancelled { group.cancelAll(); return }
-                    done += 1; diary.found[d.key] = f; add()
+                    done += 1; diary.found[d.key] = f; add(); Trial.note("\(d.key) done")
                     if done % 4 == 0 || done == total { refresh(); progress = (done, total) }
                     if done % 20 == 0 { save() }
                 }
@@ -152,6 +154,12 @@ enum Trial {
         return a.firstIndex(of: "-" + k).flatMap { a.indices.contains($0 + 1) ? a[$0 + 1] : nil }
         #else
         return nil
+        #endif
+    }
+    static func note(_ s: String) {
+        #if targetEnvironment(simulator)
+        let u = URL.documentsDirectory.appendingPathComponent("notes.txt"), line = Data("\(Date().formatted(date: .omitted, time: .standard)) \(s)\n".utf8)
+        if let h = try? FileHandle(forWritingTo: u) { _ = try? h.seekToEnd(); try? h.write(contentsOf: line); try? h.close() } else { try? line.write(to: u) }
         #endif
     }
 }

@@ -35,11 +35,14 @@ struct WallView: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
     private let gutter: CGFloat = 20
+    /// Room for the chosen tile to grow past the edge.
+    private let spare: CGFloat = 10
 
     var body: some View {
         GeometryReader { g in
             let w = g.size.width - gutter, cell = CGSize(width: w / 31, height: g.size.height / 12)
-            Canvas { c, _ in
+            Canvas { all, _ in
+                var c = all; c.translateBy(x: spare, y: spare)
                 for m in 1...12 {
                     let name = Text(Calendar.current.veryShortStandaloneMonthSymbols[m - 1]).font(.system(size: 11, weight: day.month == m ? .bold : .regular)).foregroundStyle(day.month == m ? look.text : look.soft)
                     c.draw(name, at: CGPoint(x: 5, y: (CGFloat(m) - 0.5) * cell.height))
@@ -48,7 +51,7 @@ struct WallView: View {
                 // The chosen day goes on last and largest, so it's easy to find.
                 if day.year == year { tile(day, c, cell) }
             }
-            .contentShape(Rectangle())
+            .padding(-spare).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { v in chosen(Wall.day(x: (v.location.x - gutter) / w, y: v.location.y / g.size.height, year: year)) })
         }
         .aspectRatio(1.62, contentMode: .fit).padding(12).background(look.card, in: RoundedRectangle(cornerRadius: 20))

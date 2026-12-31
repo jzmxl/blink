@@ -16,7 +16,7 @@ enum Measure {
             }
             if i.kind == .photo {
                 guard let p = await Library.still(i.id, side: 480)?.cgImage else { out.inCloud += 1; continue }
-                let l = look(p, at: 0, before: nil)
+                let l = await look(p, at: 0, before: nil)
                 // Receipts, documents and the like.
                 if l.paperwork && !i.favourite { out.skipped += 1; continue }
                 tones[i.id] = Rules.tone(l.colours)
@@ -24,7 +24,7 @@ enum Measure {
                 continue
             }
             do {
-                let film = try await Library.film(i.id, i.kind), seconds = max(0.1, try await film.load(.duration).seconds)
+                let film = try await Library.film(i.id, i.kind), seconds = max(0.1, try await film.load(.duration).seconds); Trial.note("opened \(i.id.prefix(6)), \(seconds) sec")
                 let r = await second(film, seconds)
                 if i.kind == .video { videos += 1 } else { Library.forget(i.id) }
                 guard let r else { out.skipped += 1; continue }
@@ -64,12 +64,12 @@ enum Measure {
         for await r in g.images(for: times.map { CMTime(seconds: $0, preferredTimescale: 600) }) {
             if Task.isCancelled { break }
             guard case .success(let asked, let image, _) = r else { continue }
-            out.append(look(image, at: asked.seconds, before: run ? out.last?.small : nil))
+            out.append(await look(image, at: asked.seconds, before: run ? out.last?.small : nil))
         }
         return out
     }
 
-    static func look(_ image: CGImage, at t: Double, before: [Float]?) -> Look {
+    static func look(_ image: CGImage, at t: Double, before: [Float]?) async -> Look {
         let w = 256, h = max(16, min(512, image.height * w / max(1, image.width))), g = grey(image, w, h)
         // How crisp the edges are.
         var edges = 0.0, light = 0.0
@@ -82,7 +82,7 @@ enum Measure {
         let n = Double((w - 2) * (h - 2)), small = grey(image, 32, 32)
         let change = before.map { b in zip(b, small).reduce(0.0) { $0 + Double(abs($1.0 - $1.1)) } / Double(small.count) } ?? 0.06
         var s = Sample(at: t, sharp: min(1, (edges / n).squareRoot() / 0.16), light: light / n, change: min(1, change * 2))
-        let seen = vision(image); s.faces = seen.faces; s.beauty = seen.beauty
+        let seen = await Eyes.see(image); s.faces = seen.faces; s.beauty = seen.beauty
         return Look(sample: s, small: small, colours: colours(image), paperwork: seen.paperwork)
     }
     private static func grey(_ i: CGImage, _ w: Int, _ h: Int) -> [Float] {
@@ -101,9 +101,29 @@ enum Measure {
         }
         return px
     }
+}
 
-    /// Apple's built-in face and picture-quality checks. If one can't run, the clip is judged without it.
-    private static func vision(_ image: CGImage) -> (faces: Double, beauty: Double, paperwork: Bool) {
+/// Apple's built-in face and picture-quality checks. If one can't run, or never answers, the clip is judged without it.
+private enum Eyes {
+    typealias Seen = (faces: Double, beauty: Double, paperwork: Bool)
+    private static let queue = DispatchQueue(label: "blink.eyes", qos: .utility, attributes: .concurrent), lock = NSLock()
+    nonisolated(unsafe) private static var silences = 0
+
+    static func see(_ image: CGImage) async -> Seen {
+        if lock.withLock({ silences >= 3 }) { return (0, 0, false) }
+        return await withCheckedContinuation { c in
+            let once = Once(c)
+            queue.async { if once.answer(look(image)) { lock.withLock { silences = 0 } } }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8) { if once.answer((0, 0, false)) { lock.withLock { silences += 1 }; Trial.note("no answer from Vision") } }
+        }
+    }
+    private final class Once: @unchecked Sendable {
+        private var waiting: CheckedContinuation<Seen, Never>?; private let lock = NSLock()
+        init(_ c: CheckedContinuation<Seen, Never>) { waiting = c }
+        func answer(_ s: Seen) -> Bool { let c = lock.withLock { let c = waiting; waiting = nil; return c }; c?.resume(returning: s); return c != nil }
+    }
+
+    private static func look(_ image: CGImage) -> Seen {
         let run = VNImageRequestHandler(cgImage: image), quality = VNDetectFaceCaptureQualityRequest(), looks = VNCalculateImageAestheticsScoresRequest()
         var faces = 0.0, beauty = 0.0, paperwork = false
         if (try? run.perform([quality])) != nil { faces = (quality.results ?? []).map { worth($0.boundingBox, Double($0.faceCaptureQuality ?? 0.5)) }.max() ?? 0 }
