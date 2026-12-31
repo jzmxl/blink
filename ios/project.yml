@@ -1,0 +1,24 @@
+name: Blink
+options: { bundleIdPrefix: uk.co.jzmxl, deploymentTarget: { iOS: "18.0" } }
+settings:
+  base: { SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", MARKETING_VERSION: "1.0", CURRENT_PROJECT_VERSION: "1", CODE_SIGNING_ALLOWED: "NO" }
+targets:
+  Blink:
+    type: application
+    platform: iOS
+    sources: [Core, Sources, Assets.xcassets]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: uk.co.jzmxl.blink, ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon } }
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Blink
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        CADisableMinimumFrameDurationOnPhone: true
+        NSPhotoLibraryUsageDescription: Finds the best second of each day in your camera roll. This happens on your iPhone, and nothing is uploaded.
+        NSPhotoLibraryAddUsageDescription: Saves a film to Photos when you ask for it.
+schemes:
+  Blink: { build: { targets: { Blink: all } }, run: { config: Debug } }

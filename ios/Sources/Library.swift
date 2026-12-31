@@ -1,0 +1,129 @@
+import AVFoundation
+import Photos
+import UIKit
+
+/// Reads the camera roll. Every request below tells Photos to use only what is already on this iPhone.
+enum Library {
+    enum Missing: Error { case inCloud, gone }
+
+    /// Every photo and video by day, from dates alone. Quick, because no picture is opened. Hidden photos are never included.
+    static func items() -> [Day: [Item]] {
+        let options = PHFetchOptions()
+        options.includeAssetSourceTypes = [.typeUserLibrary]
+        options.includeHiddenAssets = false
+        let all = PHAsset.fetchAssets(with: options), calendar = Calendar.current
+        var out: [Day: [Item]] = [:]
+        all.enumerateObjects { a, _, _ in
+            guard let date = a.creationDate, a.mediaType == .image || a.mediaType == .video else { return }
+            let kind: Kind = a.mediaType == .video ? .video : a.mediaSubtypes.contains(.photoLive) ? .live : .photo
+            out[Day(date, calendar), default: []].append(Item(id: a.localIdentifier, kind: kind, date: date, seconds: a.duration, favourite: a.isFavorite, screenshot: a.mediaSubtypes.contains(.photoScreenshot), hasPlace: a.location != nil))
+        }
+        return out.mapValues { $0.sorted { $0.date < $1.date } }
+    }
+
+    static func asset(_ id: String) -> PHAsset? { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
+    static func filename(_ a: PHAsset) -> String { PHAssetResource.assetResources(for: a).first?.originalFilename ?? "" }
+
+    /// A photo, or the picture Photos shows for a video.
+    static func still(_ id: String, side: CGFloat, fill: Bool = false) async -> UIImage? {
+        guard let a = asset(id) else { return nil }
+        if let i = await request(a, side, fill, .highQualityFormat) { return i }
+        // The full picture may be in iCloud. The smaller copy kept on the phone will do if it's big enough.
+        guard let i = await request(a, side, fill, .fastFormat) else { return nil }
+        return max(i.size.width * i.scale, i.size.height * i.scale) >= min(700, side * 0.6) ? i : nil
+    }
+    private static func request(_ a: PHAsset, _ side: CGFloat, _ fill: Bool, _ how: PHImageRequestOptionsDeliveryMode) async -> UIImage? {
+        let o = PHImageRequestOptions()
+        o.isNetworkAccessAllowed = false
+        o.deliveryMode = how
+        o.resizeMode = .fast
+        return await withCheckedContinuation { c in
+            PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: side, height: side), contentMode: fill ? .aspectFill : .aspectFit, options: o) { i, _ in c.resume(returning: i) }
+        }
+    }
+
+    /// The video for a clip, or the moving part of a Live Photo.
+    static func film(_ id: String, _ kind: Kind) async throws -> AVAsset {
+        guard let a = asset(id) else { throw Missing.gone }
+        return kind == .live ? try await moving(a) : try await video(a)
+    }
+    private static func video(_ a: PHAsset) async throws -> AVAsset {
+        let o = PHVideoRequestOptions()
+        o.isNetworkAccessAllowed = false
+        o.deliveryMode = .highQualityFormat
+        o.version = .current
+        return try await withCheckedThrowingContinuation { c in
+            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { film, _, info in
+                if let film { c.resume(returning: film) } else { c.resume(throwing: info?[PHImageResultIsInCloudKey] as? Bool == true ? Missing.inCloud : Missing.gone) }
+            }
+        }
+    }
+    /// iOS only hands over the moving part as a file, so it goes in a scratch folder that's emptied each time the app opens.
+    private static func moving(_ a: PHAsset) async throws -> AVAsset {
+        let parts = PHAssetResource.assetResources(for: a)
+        guard let r = parts.first(where: { $0.type == .fullSizePairedVideo }) ?? parts.first(where: { $0.type == .pairedVideo }) else { throw Missing.gone }
+        let u = scratch(a.localIdentifier)
+        if !FileManager.default.fileExists(atPath: u.path) {
+            let half = Store.scratch.appendingPathComponent(UUID().uuidString + ".mov"), o = PHAssetResourceRequestOptions()
+            o.isNetworkAccessAllowed = false
+            do { try await PHAssetResourceManager.default().writeData(for: r, toFile: half, options: o) } catch { try? FileManager.default.removeItem(at: half); throw Missing.inCloud }
+            if (try? FileManager.default.moveItem(at: half, to: u)) == nil { try? FileManager.default.removeItem(at: half) }
+        }
+        return AVURLAsset(url: u)
+    }
+    private static func scratch(_ id: String) -> URL { Store.scratch.appendingPathComponent(id.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined() + ".mov") }
+    static func forget(_ id: String) { try? FileManager.default.removeItem(at: scratch(id)) }
+
+    /// One frame of a clip, the right way up.
+    static func frame(_ film: AVAsset, at t: Double, side: CGFloat, exact: Bool = false) async -> UIImage? {
+        let g = AVAssetImageGenerator(asset: film)
+        g.appliesPreferredTrackTransform = true
+        g.maximumSize = CGSize(width: side, height: side)
+        let slack = CMTime(seconds: exact ? 0.04 : 0.25, preferredTimescale: 600)
+        g.requestedTimeToleranceBefore = slack; g.requestedTimeToleranceAfter = slack
+        return (try? await g.image(at: CMTime(seconds: t, preferredTimescale: 600))).map { UIImage(cgImage: $0.image) }
+    }
+}
+
+/// Where the app keeps its own things. All of it is left out of iPhone and iCloud backups.
+enum Store {
+    static let home = folder(URL.applicationSupportDirectory.appendingPathComponent("Blink"))
+    static let films = folder(home.appendingPathComponent("Films"))
+    static let music = folder(home.appendingPathComponent("Music"))
+    static let scratch = folder(URL.temporaryDirectory.appendingPathComponent("Scratch"))
+
+    private static func folder(_ u: URL) -> URL {
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return local(u)
+    }
+    @discardableResult static func local(_ u: URL) -> URL {
+        var x = u, v = URLResourceValues()
+        v.isExcludedFromBackup = true
+        try? x.setResourceValues(v)
+        return u
+    }
+    static func emptyScratch() { for u in (try? FileManager.default.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: u) } }
+}
+
+/// Pictures already made, so moving through the days is smooth.
+actor Pictures {
+    static let shared = Pictures()
+    private let kept = NSCache<NSString, UIImage>()
+    init() { kept.totalCostLimit = 120_000_000 }
+    private func keep(_ i: UIImage, _ k: String) { kept.setObject(i, forKey: k as NSString, cost: Int(i.size.width * i.scale * i.size.height * i.scale * 4)) }
+
+    func still(_ id: String, _ side: CGFloat) async -> UIImage? {
+        let k = "\(id)|\(Int(side))"
+        if let i = kept.object(forKey: k as NSString) { return i }
+        guard let i = await Library.still(id, side: side, fill: true) else { return nil }
+        keep(i, k); return i
+    }
+    /// The first frame of the chosen second.
+    func opening(_ p: Pick, _ side: CGFloat) async -> UIImage? {
+        if p.kind == .photo { return await still(p.id, side) }
+        let k = "\(p.id)|\(Int(side))|\(Int(p.start * 10))"
+        if let i = kept.object(forKey: k as NSString) { return i }
+        guard let film = try? await Library.film(p.id, p.kind), !Task.isCancelled, let i = await Library.frame(film, at: p.start + 0.05, side: side) else { return nil }
+        keep(i, k); return i
+    }
+}
