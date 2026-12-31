@@ -415,10 +415,10 @@ enum Words {
     private static func words(_ caption: String, _ place: String?, _ look: Look, _ k: CGFloat, _ room: CGFloat) -> Block? {
         guard !caption.isEmpty || place != nil else { return nil }
         let ink: UIColor = look == .tear ? UIColor(look.text) : .white, soft: UIColor = look == .tear ? UIColor(look.soft) : look == .strip ? UIColor(look.accent) : UIColor(white: 0.86, alpha: 1)
-        let back: UIColor = look == .tear ? .white : look == .strip ? UIColor(look.bg).withAlphaComponent(0.93) : UIColor.black.withAlphaComponent(0.86)
+        let back: UIColor = look == .tear ? .white : look == .strip ? UIColor(look.bg).withAlphaComponent(0.97) : UIColor.black.withAlphaComponent(0.95)
         let pad = CGSize(width: 28 * k, height: 18 * k), lines = NSStringDrawingOptions([.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         let main = caption.isEmpty ? nil : text(caption, .systemFont(ofSize: 46 * k, weight: .semibold), ink)
-        let minor = place.map { text($0, .systemFont(ofSize: main == nil ? 42 * k : 34 * k, weight: .medium), main == nil ? ink : soft) }
+        let minor = place.map { text($0, .systemFont(ofSize: main == nil ? 42 * k : 38 * k, weight: .medium), main == nil ? ink : soft) }
         func fit(_ t: NSAttributedString?, _ most: CGFloat) -> CGSize { t.map { let r = $0.boundingRect(with: CGSize(width: room - pad.width * 2, height: most), options: lines, context: nil); return CGSize(width: ceil(r.width), height: ceil(r.height)) } ?? .zero }
         let a = fit(main, 180 * k), b = fit(minor, 100 * k)
         let size = CGSize(width: max(a.width, b.width) + pad.width * 2, height: a.height + b.height + pad.height * 2)
@@ -433,11 +433,11 @@ enum Words {
         switch look {
         case .wall:
             let t = text(d.noon.formatted(.dateTime.day().month(.wide)), .systemFont(ofSize: 48 * k, weight: .semibold), .white), s = t.size(), size = CGSize(width: s.width + 60 * k, height: s.height + 26 * k)
-            return Block(size: size) { at in patch(CGRect(origin: at, size: size), size.height / 2, UIColor.black.withAlphaComponent(0.86)); t.draw(at: CGPoint(x: at.x + 30 * k, y: at.y + 13 * k)) }
+            return Block(size: size) { at in patch(CGRect(origin: at, size: size), size.height / 2, UIColor.black.withAlphaComponent(0.95)); t.draw(at: CGPoint(x: at.x + 30 * k, y: at.y + 13 * k)) }
         case .strip:
             let t = text(d.noon.formatted(.dateTime.weekday(.wide)), .systemFont(ofSize: 36 * k, weight: .medium), UIColor(look.accent)), n = text(d.noon.formatted(.dateTime.day().month(.wide)), .systemFont(ofSize: 64 * k, weight: .bold, width: .condensed), .white)
             let a = t.size(), b = n.size(), size = CGSize(width: max(a.width, b.width) + 52 * k, height: a.height + b.height + 32 * k)
-            return Block(size: size) { at in patch(CGRect(origin: at, size: size), 22 * k, UIColor(look.bg).withAlphaComponent(0.93)); t.draw(at: CGPoint(x: at.x + 26 * k, y: at.y + 16 * k)); n.draw(at: CGPoint(x: at.x + 26 * k, y: at.y + 14 * k + a.height)) }
+            return Block(size: size) { at in patch(CGRect(origin: at, size: size), 22 * k, UIColor(look.bg).withAlphaComponent(0.97)); t.draw(at: CGPoint(x: at.x + 26 * k, y: at.y + 16 * k)); n.draw(at: CGPoint(x: at.x + 26 * k, y: at.y + 14 * k + a.height)) }
         case .tear:
             let size = CGSize(width: 170 * k, height: 190 * k)
             let m = text(d.noon.formatted(.dateTime.month(.abbreviated)), .systemFont(ofSize: 32 * k, weight: .semibold), .white), n = text("\(d.day)", .systemFont(ofSize: 118 * k, weight: .semibold, width: .compressed), UIColor(look.ink(d)))

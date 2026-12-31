@@ -15,7 +15,7 @@ xcrun simctl privacy "$ID" grant photos $A; allowed "usual way" || {
   xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null; allowed "in the settings file"; } || {
   brew tap wix/brew > /dev/null 2>&1; brew install applesimutils > /dev/null 2>&1; applesimutils --byId "$ID" --bundle $A --setPermissions "photos=YES" >> "$O/access.txt" 2>&1; allowed "with applesimutils"; } || { shot 01stuck; echo "photos weren't allowed"; cat "$O/access.txt"; exit 1; }
 xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
-if [ "$JOB" = films ]; then S=$(mktemp -d); cp "$M"/* "$S/"; grep "^2026-12" "$M/plan.txt" > "$S/plan.txt"; M=$S; fi; DAYS=$(cut -c1-10 "$M/plan.txt" | grep ^2026 | sort -u | wc -l)
+if [ "$JOB" = films ]; then S=$(mktemp -d); cp "$M"/* "$S/"; grep -E "^(2026-12|2026-01-0|2025-12)" "$M/plan.txt" > "$S/plan.txt"; M=$S; fi; DAYS=$(cut -c1-10 "$M/plan.txt" | grep ^2026 | sort -u | wc -l)
 # Changes some days the way a person would.
 edit() { xcrun simctl terminate "$ID" $A 2> /dev/null; python3 test/edits.py "$D/Library/Application Support/Blink/diary.json" "$D/Documents/old.blinkbackup"; cp "$D/Library/Application Support/Blink/diary.json" "$O/edited.json"; }
 show -seed "$M"; for i in $(seq 150); do sleep 3; [ -f "$D/Documents/seeded.txt" ] && break; done; cp "$D/Documents/seeded.txt" "$O/" || echo "never seeded"
